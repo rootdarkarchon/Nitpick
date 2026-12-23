@@ -10,5 +10,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Nitpick.Imaging\Nitpick.Imaging.csproj" />
+    <ProjectReference Include="..\Nitpick.WinRT\Nitpick.WinRT.csproj" />
   </ItemGroup>
 </Project>

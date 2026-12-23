@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0
+
+- The region selection appears about twice as fast after you press the hotkey, and three times as fast for the first screenshot after Nitpick starts.
+- Screenshots are saved faster, above all large ones. A 4K screenshot of an HDR game takes about 0.25 seconds instead of 2.
+- Nitpick needs less memory while it takes a screenshot, and keeps less after large screenshots without HDR content. While it waits for the first screenshot, it needs about 20 MB more than before.
+- A recording is ready sooner after you stop it.
+- The download is about half as large.
+
 ## 0.12.3
 
 - Fixed: moving the mouse in the screenshot editor and playing a clip in the clip editor could turn on variable refresh rate, which made some monitors flicker.

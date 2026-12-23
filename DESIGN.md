@@ -205,7 +205,8 @@ Right-clicking a swatch stores the current color in it. While text or a caption 
 
 ## Architecture
 
-- **Runtime**: C# on .NET 11.
+- **Runtime**: C# on .NET 11. Tiered compilation is off: a capture runs few methods over millions of pixels, and their unoptimized first versions made the first 4K HDR capture take 14 seconds of CPU time instead of 1. Starting takes about 90 ms longer.
+- **Windows Runtime**: `Nitpick.WinRT` generates only the types Nitpick uses, because the full projection was 27 of the app's 31 MB. A new API needs its types added there; the build names the missing ones.
 - **Tray app**: Windows Forms for the message loop, tray icon, and overlay windows. The settings window uses WPF, like the editor.
 - **Editor UI**: WPF with its Windows 11 theme, on a thread of its own. It is part of .NET, so it adds no dependency or packaging step, unlike WinUI 3. WPF cannot display HDR, so the canvas is a native child window with Direct2D on an FP16 swap chain, like the region overlay.
 - **Canvas timing**: the canvas draws at most one frame per monitor refresh, always from the newest input. Redraws must not use a WPF priority of `Input` or lower, because WPF holds that work back while mouse messages arrive, which stalls drawing during every stroke.

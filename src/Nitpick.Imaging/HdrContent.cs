@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Nitpick.Imaging;
 
 /// <summary>What an image contains beyond SDR.</summary>
@@ -19,15 +21,7 @@ public readonly record struct HdrContent(bool IsHdr, float Peak)
 
         Parallel.For(0, image.Height, () => (Counts: new long[BucketCount], Outside: false), (y, _, local) =>
         {
-            ReadOnlySpan<Half> row = image.Row(y);
-            for (int i = 0; i < row.Length; i += LinearImage.Channels)
-            {
-                float r = (float)row[i], g = (float)row[i + 1], b = (float)row[i + 2];
-                float max = MathF.Max(r, MathF.Max(g, b));
-                local.Outside |= max > 1f + Tolerance || MathF.Min(r, MathF.Min(g, b)) < -Tolerance;
-                local.Counts[Math.Clamp((int)(max * BucketsPerUnit), 0, BucketCount - 1)]++;
-            }
-
+            local.Outside |= Count(image.Row(y), local.Counts);
             return local;
         }, local =>
         {
@@ -46,5 +40,26 @@ public readonly record struct HdrContent(bool IsHdr, float Peak)
 
         // The bucket's lower edge keeps SDR white at exactly 1.0, so SDR-only images are never compressed.
         return new HdrContent(outsideSdr, bucket / (float)BucketsPerUnit);
+    }
+
+    /// <summary>Adds a row's pixels to the histogram.</summary>
+    /// <returns>Whether any of them is beyond SDR.</returns>
+    /// <remarks>
+    /// Compiled with full optimization at once: the runtime would otherwise first profile the loop with counters that
+    /// all threads share, which made an early call take about 70 ms instead of 4.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static bool Count(ReadOnlySpan<Half> row, long[] counts)
+    {
+        bool outside = false;
+        for (int i = 0; i < row.Length; i += LinearImage.Channels)
+        {
+            float r = (float)row[i], g = (float)row[i + 1], b = (float)row[i + 2];
+            float max = MathF.Max(r, MathF.Max(g, b));
+            outside |= max > 1f + Tolerance || MathF.Min(r, MathF.Min(g, b)) < -Tolerance;
+            counts[Math.Clamp((int)(max * BucketsPerUnit), 0, BucketCount - 1)]++;
+        }
+
+        return outside;
     }
 }

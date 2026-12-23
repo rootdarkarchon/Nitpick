@@ -125,6 +125,46 @@ public sealed class PipelineTests
         Assert.That(HdrContent.Analyze(wideGamut).IsHdr, Is.True);
     }
 
+    [TestCase(ToneCurve.Exact, 1f, 1f)]
+    [TestCase(ToneCurve.Exact, 5f, 1f)]
+    [TestCase(ToneCurve.Soft, 1f, 1f)]
+    [TestCase(ToneCurve.Balanced, 1f, 1f)]
+    [TestCase(ToneCurve.Soft, 5f, 1f)]
+    [TestCase(ToneCurve.Balanced, 5f, 1f)]
+    [TestCase(ToneCurve.Exact, 1f, 2f)]
+    public void Render_EveryHalfValueInEveryChannel_MatchesMap(ToneCurve curve, float peak, float exposure)
+    {
+        const int values = 0x10000;
+        const int rows = 4;
+        var image = new LinearImage(values, rows, HdrWhiteNits);
+        for (int bits = 0; bits < values; bits++)
+        {
+            Half v = BitConverter.UInt16BitsToHalf((ushort)bits);
+            Half[][] pixels = [[v, v, v, v], [v, Half.Zero, Half.One, Half.One], [(Half)0.25, v, Half.NaN, Half.Zero], [(Half)(-1), (Half)0.5, v, Half.One]];
+            for (int y = 0; y < rows; y++)
+                pixels[y].CopyTo(image.Row(y)[(bits * 4)..]);
+        }
+
+        var settings = new ToneMapSettings(curve, peak, exposure);
+        byte[] rendered = SdrRenderer.Render(image, settings);
+
+        var expected = new byte[rendered.Length];
+        for (int i = 0; i < expected.Length; i += 4)
+        {
+            Half[] source = image.Pixels;
+            (float r, float g, float b) = SdrRenderer.Map(
+                (float)source[i], (float)source[i + 1], (float)source[i + 2], settings, HdrWhiteNits);
+            expected[i] = SrgbByte(r);
+            expected[i + 1] = SrgbByte(g);
+            expected[i + 2] = SrgbByte(b);
+            expected[i + 3] = source[i + 3] > Half.Zero ? byte.MaxValue : byte.MinValue;
+        }
+
+        Assert.That(rendered.AsSpan().CommonPrefixLength(expected), Is.EqualTo(expected.Length));
+
+        static byte SrgbByte(float linear) => (byte)(ColorMath.EncodeSrgb(Math.Clamp(linear, 0f, 1f)) * 255f + 0.5f);
+    }
+
     private static int[] Reds(byte[] rgba) => [.. rgba.Where((_, i) => i % 4 == 0).Select(v => (int)v)];
 
     private static double NitsOfRed(ushort[] rgba, int pixel) => ColorMath.DecodePq(rgba[pixel * 4] / 65535.0);

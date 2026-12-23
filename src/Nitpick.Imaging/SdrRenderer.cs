@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Nitpick.Imaging;
 
 /// <summary>Tone maps a master image to 8-bit sRGB.</summary>
@@ -32,22 +34,42 @@ public static class SdrRenderer
     {
         var output = new byte[image.Pixels.Length];
         int stride = image.Width * LinearImage.Channels;
-        Parallel.For(0, image.Height, y =>
+        byte[] bytes = ByteByLinear.Value;
+
+        // Without exposure or a shoulder below white, the curve leaves everything up to SDR white as it is.
+        bool keepsSdr = settings.Exposure == 1f && (settings.Curve == ToneCurve.Exact || settings.Peak <= 1f);
+        Parallel.For(0, image.Height, [MethodImpl(MethodImplOptions.AggressiveOptimization)] (y) =>
         {
             ReadOnlySpan<Half> source = image.Row(y);
             Span<byte> target = output.AsSpan(y * stride, stride);
             for (int i = 0; i < source.Length; i += LinearImage.Channels)
             {
-                (float r, float g, float b) = Map(
-                    (float)source[i], (float)source[i + 1], (float)source[i + 2], settings, image.SdrWhiteNits);
-                target[i] = ToByte(r);
-                target[i + 1] = ToByte(g);
-                target[i + 2] = ToByte(b);
+                ushort red = BitConverter.HalfToUInt16Bits(source[i]);
+                ushort green = BitConverter.HalfToUInt16Bits(source[i + 1]);
+                ushort blue = BitConverter.HalfToUInt16Bits(source[i + 2]);
+                if (keepsSdr && IsUpToWhite(red) && IsUpToWhite(green) && IsUpToWhite(blue))
+                {
+                    target[i] = bytes[red];
+                    target[i + 1] = bytes[green];
+                    target[i + 2] = bytes[blue];
+                }
+                else
+                {
+                    (float r, float g, float b) = Map(
+                        (float)source[i], (float)source[i + 1], (float)source[i + 2], settings, image.SdrWhiteNits);
+                    target[i] = ToByte(r);
+                    target[i + 1] = ToByte(g);
+                    target[i + 2] = ToByte(b);
+                }
+
                 target[i + 3] = source[i + 3] > Half.Zero ? byte.MaxValue : byte.MinValue;
             }
         });
         return output;
     }
+
+    /// <summary>Whether the bits of a half float are a number of at most 1: up to 1.0, or negative.</summary>
+    private static bool IsUpToWhite(ushort bits) => bits <= 0x3C00 || (uint)(bits - 0x8000) <= 0x7C00;
 
     /// <summary>Encodes an image that is already tone mapped. Returns interleaved 8-bit sRGB RGBA.</summary>
     public static byte[] Encode(LinearImage image)
@@ -85,6 +107,7 @@ public static class SdrRenderer
     }
 
     /// <summary>Tone maps one linear color. The result is linear and can be slightly negative outside sRGB.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static (float R, float G, float B) Map(float r, float g, float b, ToneMapSettings settings, float sdrWhiteNits)
     {
         r *= settings.Exposure;

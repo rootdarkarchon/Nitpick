@@ -54,6 +54,10 @@ internal sealed class CaptureService(
         // A 4K capture needs hundreds of megabytes, and the next one may be hours away. This runs here because
         // the images stay referenced until ProcessAsync has completed.
         MemoryCleaner.Clean();
+
+        // If another capture is already running, that one does this when it is done.
+        if (!_capturing)
+            _device.FreeReleased();
     }
 
     /// <summary>Saves and copies a frame of a recording like a new capture, and opens it in the editor.</summary>

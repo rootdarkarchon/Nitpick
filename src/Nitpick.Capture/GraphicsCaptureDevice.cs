@@ -53,6 +53,19 @@ public sealed class GraphicsCaptureDevice : IDisposable
         return new GraphicsCaptureMonitorSession(this, item, monitor, hideBorder, includeCursor, everyFrame);
     }
 
+    /// <summary>
+    /// Gives the memory of released textures back to Windows. Direct3D and the driver would keep it until the device
+    /// is used again. Never call this while a frame is being read.
+    /// </summary>
+    public void FreeReleased()
+    {
+        ID3D11DeviceContext context = Device.ImmediateContext;
+        context.ClearState();
+        context.Flush();
+        using IDXGIDevice3 dxgiDevice = Device.QueryInterface<IDXGIDevice3>();
+        dxgiDevice.Trim();
+    }
+
     public void Dispose()
     {
         WinRtDevice.Dispose();

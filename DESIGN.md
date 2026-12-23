@@ -332,6 +332,29 @@ Still open:
 - If Nitpick crashes while recording, the unfinished file cannot be played. Fragmented MP4 would fix that, but the Windows writer for it does not accept HEVC.
 - Starting takes about 0.3 seconds until the first frame is recorded.
 
+## Benchmark
+
+`tools/Nitpick.Benchmark` compares builds of Nitpick, and Mellowcap, from outside. It presses the real hotkeys, drags with the mouse, and watches the screen, the clipboard, and the files. A time only counts if the picture is correct. It takes over the PC while it runs and stops at any real input. Run it with `--help` for its options.
+
+Medians of 7 or 8 captures on the PC from above, except that the first capture after the start has only 1 or 2 per picture. "Saved" counts from releasing the mouse button until all files are complete.
+
+| | 0.12.3 | 0.13.0 | Mellowcap 5e2b464 |
+| --- | --- | --- | --- |
+| Hotkey to selection | 119 to 142 ms | 56 to 66 ms | 60 to 69 ms |
+| The same, first capture after the start | 228 to 272 ms | 64 to 80 ms | 65 to 72 ms |
+| Region of 1200 x 800 saved | 118 ms | 84 ms | 62 ms |
+| 4K desktop saved | 348 ms | 126 ms | 104 ms |
+| 4K HDR test picture saved | 509 ms | 142 ms | 175 ms |
+| 4K HDR game saved | 1968 ms | 252 ms | 554 ms |
+| CPU time for the 4K HDR game | 5.2 s | 3.1 s | 4.4 s |
+| Private memory: idle | 125 MB | 144 MB | 116 MB |
+| Private memory: 10 seconds after a 4K desktop capture | 272 MB | 207 MB | 160 MB |
+| Private memory: 10 seconds after a 4K HDR game capture | 277 MB | 288 MB | 169 MB |
+| Recording ready after stopping, with sound playing | 330 ms | 42 ms | 56 ms |
+| Recording ready after stopping, without sound playing | 327 ms | 151 ms | 80 ms |
+
+Mellowcap saves lossless PNG and Nitpick nearly lossless PNG, so the times to save do not compare the same work. The measured build waited 100 ms for every toast. One of its 48 captures right after another one showed the toast, which led to the longer wait above.
+
 ## Texts
 
 All visible texts are in one `Strings.resx` per project. A source generator turns them into members, so a missing text or placeholder does not compile. A translation is one more file, such as `Strings.de.resx`. Texts that a translation lacks appear in English, and a test finds them.

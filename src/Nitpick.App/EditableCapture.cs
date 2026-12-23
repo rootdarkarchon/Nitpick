@@ -10,14 +10,16 @@ namespace Nitpick.App;
 /// <param name="service">Holds the settings that apply at once, also to older captures.</param>
 /// <param name="openSettings">Shows the settings window. Called on the editor thread.</param>
 internal sealed class EditableCapture(
-    string? game, DateTime time, AppSettings settings, EditorSource source, SettingsService service, Action openSettings) : IEditorHost
+    string? game, DateTime time, AppSettings settings, StoredSource source, SettingsService service, Action openSettings) : IEditorHost
 {
     /// <summary>Null while the capture is not saved. Used by the UI thread and the editor thread.</summary>
     private volatile CaptureFileNames? _files;
 
+    private StoredSource _source = source;
+
     public string Title => _files is { } files ? Path.GetFileName(files.Sdr) : Strings.UnsavedCapture;
 
-    public EditorSource Source { get; private set; } = source;
+    public EditorSource Source => _source.Open();
 
     public bool IsSaved => _files is not null;
 
@@ -80,20 +82,30 @@ internal sealed class EditableCapture(
 
     public async Task SaveAsync(EditorSource edited)
     {
-        await Task.Run(() => WriteAsync(edited.Image, edited.Sdr!));
-        Source = edited;
+        (int width, int height) = (edited.Image.Width, edited.Image.Height);
+        byte[] sdr = edited.Sdr!;
+        _source = await Task.Run(async () =>
+        {
+            PqMode mode = settings.PqFiles;
+            bool wantsPq = CaptureFiles.WantsPq(mode, mode == PqMode.Auto && HdrContent.Analyze(edited.Image).IsHdr);
+            await WriteAsync(width, height, sdr, wantsPq ? edited.Image : null);
+
+            // A capture without HDR content stays without it, however it is edited.
+            return _source.IsPng
+                ? StoredSource.Png(CaptureFiles.EncodeForClipboard(width, height, sdr), edited.Tone, edited.Image.SdrWhiteNits)
+                : StoredSource.Full(edited);
+        });
         Log.Write($"Saved from the editor: {File}");
     }
 
     /// <summary>Writes the files. The first time, this picks their names.</summary>
     /// <param name="sdr">8-bit sRGB RGBA.</param>
-    /// <returns>Whether there is an HDR file, too.</returns>
-    internal async Task<bool> WriteAsync(LinearImage image, byte[] sdr)
+    /// <param name="pq">The image for the HDR file, or null if there is none.</param>
+    internal async Task WriteAsync(int width, int height, byte[] sdr, LinearImage? pq)
     {
         CaptureFileNames files = _files ?? CaptureFileNames.Choose(settings, game, time);
         Directory.CreateDirectory(Path.GetDirectoryName(files.Sdr)!);
-        bool hasPq = await CaptureFiles.WriteAsync(files, image, sdr, settings);
+        await CaptureFiles.WriteAsync(files, width, height, sdr, pq, settings.SdrFormat);
         _files = files;
-        return hasPq;
     }
 }

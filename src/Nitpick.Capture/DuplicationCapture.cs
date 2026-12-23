@@ -52,7 +52,9 @@ public static class DuplicationCapture
                         continue;
 
                     using ID3D11Texture2D texture = resource!.QueryInterface<ID3D11Texture2D>();
-                    return TextureReader.Read(device, texture, monitor, monitor.RotationDegrees);
+                    using var normalizer = new TextureNormalizer(device);
+                    using FrozenMonitor frozen = normalizer.Convert(texture, monitor, monitor.RotationDegrees, CaptureApi.Duplication);
+                    return frozen.Read(monitor.Bounds);
                 }
                 finally
                 {

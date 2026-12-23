@@ -9,8 +9,8 @@ using WinRT;
 namespace Nitpick.Capture;
 
 /// <summary>
-/// The GPU device shared by all Windows.Graphics.Capture sessions. Its immediate context is not thread-safe:
-/// never draw with <see cref="Device"/> while a frame is being read, unless the device was made for video.
+/// The GPU device shared by all capture sessions. Draw with <see cref="Device"/> only while no frame is being read,
+/// unless the device was made for video.
 /// </summary>
 public sealed class GraphicsCaptureDevice : IDisposable
 {
@@ -20,11 +20,10 @@ public sealed class GraphicsCaptureDevice : IDisposable
         DeviceCreationFlags flags = DeviceCreationFlags.BgraSupport | (forVideo ? DeviceCreationFlags.VideoSupport : 0);
         D3D11.D3D11CreateDevice((IDXGIAdapter?)null, DriverType.Hardware, flags, [], out ID3D11Device? device).CheckError();
         Device = device!;
-        if (forVideo)
-        {
-            using ID3D11Multithread threads = Device.ImmediateContext.QueryInterface<ID3D11Multithread>();
+
+        // Capture sessions start and stop on other threads while the context is in use.
+        using (ID3D11Multithread threads = Device.ImmediateContext.QueryInterface<ID3D11Multithread>())
             threads.SetMultithreadProtected(true);
-        }
         using IDXGIDevice dxgiDevice = Device.QueryInterface<IDXGIDevice>();
         Marshal.ThrowExceptionForHR(CreateDirect3D11DeviceFromDXGIDevice(dxgiDevice.NativePointer, out nint inspectable));
         try
@@ -40,6 +39,11 @@ public sealed class GraphicsCaptureDevice : IDisposable
     public ID3D11Device Device { get; }
 
     internal IDirect3DDevice WinRtDevice { get; }
+
+    /// <summary>Sessions that are still closing after <see cref="ScreenGrabber"/> returned.</summary>
+    internal Task Background { get; set; } = Task.CompletedTask;
+
+    internal void WaitForBackground() => Background.GetAwaiter().GetResult();
 
     /// <summary>Starts capturing a monitor. Dispose the session to stop.</summary>
     /// <param name="hideBorder">Asks Windows not to draw its capture border.</param>
@@ -59,6 +63,7 @@ public sealed class GraphicsCaptureDevice : IDisposable
     /// </summary>
     public void FreeReleased()
     {
+        WaitForBackground();
         ID3D11DeviceContext context = Device.ImmediateContext;
         context.ClearState();
         context.Flush();
@@ -68,6 +73,7 @@ public sealed class GraphicsCaptureDevice : IDisposable
 
     public void Dispose()
     {
+        WaitForBackground();
         WinRtDevice.Dispose();
         Device.Dispose();
     }

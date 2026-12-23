@@ -22,8 +22,19 @@ internal sealed class Notifier
     /// <summary>How long a toast can stay on screen, plus a margin.</summary>
     private static readonly TimeSpan VisibleTime = TimeSpan.FromSeconds(8);
 
-    /// <summary>Time Windows needs to remove a hidden toast from the screen.</summary>
-    private static readonly TimeSpan HideTime = TimeSpan.FromMilliseconds(250);
+    /// <summary>
+    /// Time Windows needs to remove a hidden toast from the screen. In 40 measurements it was gone after 35 ms at most,
+    /// so this leaves more than twice that.
+    /// </summary>
+    private static readonly TimeSpan HideTime = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>
+    /// The same for a toast that may still be sliding in, which takes longer to disappear: 100 ms left one in a capture.
+    /// </summary>
+    private static readonly TimeSpan HideTimeWhileAppearing = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>How long after <see cref="Show"/> a toast may still be sliding in, plus a margin.</summary>
+    private static readonly TimeSpan AppearTime = TimeSpan.FromSeconds(2);
 
     private readonly SynchronizationContext _ui = SynchronizationContext.Current!;
     private readonly ToastNotifier _toasts;
@@ -157,8 +168,9 @@ internal sealed class Notifier
 
         _toasts.Hide(_current);
         Release();
-        if (Stopwatch.GetElapsedTime(_shownAt) < VisibleTime)
-            await Task.Delay(HideTime);
+        TimeSpan age = Stopwatch.GetElapsedTime(_shownAt);
+        if (age < VisibleTime)
+            await Task.Delay(age < AppearTime ? HideTimeWhileAppearing : HideTime);
     }
 
     private void Show(string xml, TypedEventHandler<ToastNotification, object>? activated = null)

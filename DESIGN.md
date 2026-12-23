@@ -29,6 +29,8 @@ Scrolling capture, OCR, uploads, a gallery, and annotation on the region overlay
 - The first start checks whether Windows sends PrtScn to Snipping Tool and offers to turn that off. The settings window can switch it back. A successful `RegisterHotKey` call does not prove that the key works.
 - While an administrator window has the focus, Windows does not pass PrtScn on to Nitpick. Ctrl+Alt+F9 still worked in a test. An optional helper fixes PrtScn, see below.
 - Region mode captures all monitors first, then shows the frozen image for selection. Esc or a right-click cancels. Losing focus does not cancel.
+- The frozen images stay on the graphics card, and only the selected area is copied to main memory.
+- Three seconds after the start, Nitpick runs the capture path once without showing anything, so the first capture does not wait for Direct2D and other libraries to load. This waits while a fullscreen game has the focus.
 - A delay timer and cursor capture are optional. The cursor is off by default.
 - A setting opens every screenshot in the editor instead of showing a notification. In fullscreen games the notification stays, because the editor takes the focus from the game. A second setting opens it there, too.
 
@@ -102,7 +104,7 @@ Settings hold one curve for the desktop and one for games, and each game can ove
 
 - A toast shows the thumbnail. Clicking it opens the editor. Buttons offer "Show in folder" and "Delete". For a capture that is not saved, the toast has only text.
 - A sound confirms the capture, because Windows can hide toasts during games. Nitpick ships its own sound, because Windows system sounds are silent when the sound scheme is "No Sounds". Any other WAV file can be chosen. `Assets\CREDITS.txt` names the author of the default sound.
-- A previous toast is dismissed before the next capture, so it does not appear in the image.
+- A previous toast is dismissed before the next capture, so it does not appear in the image. Windows needs up to 35 ms to remove one, and longer while it is still sliding in, so the capture waits 100 ms, or 300 ms within two seconds of the toast.
 - The tray menu is drawn in the colors of the editor. It uses Windows Forms, so it opens without starting the editor thread. It also has "Edit last capture" and opens the folders for screenshots and videos.
 
 ## Settings
@@ -209,7 +211,9 @@ Right-clicking a swatch stores the current color in it. While text or a caption 
 - **Canvas timing**: the canvas draws at most one frame per monitor refresh, always from the newest input. Redraws must not use a WPF priority of `Input` or lower, because WPF holds that work back while mouse messages arrive, which stalls drawing during every stroke.
 - **Annotation rendering**: annotations are drawn in linear light over either the tone-mapped image or the HDR original. The canvas, SDR file, PQ file, and clipboard share this code, so they match. Annotation colors are exact in SDR and relative to SDR white in PQ.
 - **Overlay**: one window per monitor, because monitors differ in HDR state and scaling.
-- **Capture API**: Windows.Graphics.Capture, with Desktop Duplication as the fallback. Whether the fallback helps with exclusive fullscreen games is still open **(prototype)**.
+- **Capture API**: screenshots start Desktop Duplication and Windows.Graphics.Capture together, and each monitor uses the first picture. Duplication is faster, but delivers nothing while the screen does not change. It leaves out the cursor, so Nitpick draws it. If Windows has already drawn the cursor into the picture, the other API is used. If all monitors are black, each one is captured again with the API it did not use. Whether that helps with exclusive fullscreen games is still open **(prototype)**. Recordings use Windows.Graphics.Capture.
+- **PNG encoding**: rows are filtered and compressed in blocks of about 1 MB on up to eight threads, which form one zlib stream. Files are about 0.1% larger than with one thread. The first row of a nearly lossless block uses no filter that refers to the row above, because another thread decides how that row decodes.
+- **Memory**: the last capture stays available for the editor. Without HDR content only its lossless PNG is kept, which the editor decodes. With HDR content the full image is kept, 63 MB in 4K.
 - **No injection**: Nitpick never hooks or injects into games, because of anti-cheat software.
 
 Known limits:

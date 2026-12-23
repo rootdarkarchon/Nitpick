@@ -9,18 +9,19 @@ namespace Nitpick.App;
 internal static class RegionOverlay
 {
     /// <summary>Returns the drawn region in physical desktop pixels, or null if the user cancelled.</summary>
-    internal static async Task<PixelRect?> SelectAsync(ID3D11Device device, IReadOnlyList<MonitorInfo> monitors, MonitorFrame[] frames)
+    /// <param name="frozen">One picture per monitor, on <paramref name="device"/>.</param>
+    internal static async Task<PixelRect?> SelectAsync(ID3D11Device device, FrozenMonitor[] frozen)
     {
         using var graphics = new OverlayGraphics(device);
         var selection = new RegionSelection();
         var result = new TaskCompletionSource<PixelRect?>();
-        var forms = new List<OverlayForm>(frames.Length);
+        var forms = new List<OverlayForm>(frozen.Length);
         nint previous = GetForegroundWindow();
         try
         {
-            for (int i = 0; i < frames.Length; i++)
+            foreach (FrozenMonitor monitor in frozen)
             {
-                var form = new OverlayForm(graphics, monitors[i], frames[i], selection);
+                var form = new OverlayForm(graphics, monitor, selection);
                 forms.Add(form);
                 form.Cancelled += () => result.TrySetResult(null);
                 form.PointerDown += point => Update(() => selection.Begin(point));

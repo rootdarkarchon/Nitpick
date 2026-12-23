@@ -18,12 +18,12 @@ internal static class ClipboardImage
     /// <param name="png">The same image as an encoded PNG, which also carries transparency.</param>
     /// <param name="keepInHistory">Whether Windows may add the image to clipboard history and cloud sync.</param>
     internal static Task SetAsync(nint owner, int width, int height, byte[] rgba, byte[] png, bool keepInHistory) =>
-        SetAsync(owner, png, CreateDib(width, height, rgba), keepInHistory);
+        SetAsync(owner, png, (width, height, rgba), keepInHistory);
 
     /// <summary>Copies only a PNG, for HDR images that have no bitmap form.</summary>
-    internal static Task SetPngAsync(nint owner, byte[] png) => SetAsync(owner, png, dib: null, keepInHistory: true);
+    internal static Task SetPngAsync(nint owner, byte[] png) => SetAsync(owner, png, bitmap: null, keepInHistory: true);
 
-    private static async Task SetAsync(nint owner, byte[] png, byte[]? dib, bool keepInHistory)
+    private static async Task SetAsync(nint owner, byte[] png, (int Width, int Height, byte[] Rgba)? bitmap, bool keepInHistory)
     {
         // Another app can hold the clipboard for a moment, for example a clipboard manager reading the last copy.
         for (int attempt = 1; !OpenClipboard(owner); attempt++)
@@ -43,8 +43,8 @@ internal static class ClipboardImage
             }
 
             Set(RegisterClipboardFormat("PNG"), png);
-            if (dib is not null)
-                Set(FormatDib, dib);
+            if (bitmap is var (width, height, rgba))
+                Set(FormatDib, DibHeaderSize + rgba.Length, memory => WriteDib(memory, width, height, rgba));
         }
         finally
         {
@@ -52,38 +52,41 @@ internal static class ClipboardImage
         }
     }
 
-    /// <summary>Creates a 32-bit bottom-up bitmap without alpha, which every app can read.</summary>
-    private static byte[] CreateDib(int width, int height, byte[] rgba)
+    /// <summary>Writes a 32-bit bottom-up bitmap without alpha, which every app can read.</summary>
+    private static unsafe void WriteDib(nint memory, int width, int height, byte[] rgba)
     {
+        var header = new Span<byte>((void*)memory, DibHeaderSize);
+        header.Clear();
+        BinaryPrimitives.WriteInt32LittleEndian(header, DibHeaderSize);
+        BinaryPrimitives.WriteInt32LittleEndian(header[4..], width);
+        BinaryPrimitives.WriteInt32LittleEndian(header[8..], height);
+        BinaryPrimitives.WriteInt16LittleEndian(header[12..], 1);
+        BinaryPrimitives.WriteInt16LittleEndian(header[14..], 32);
+        BinaryPrimitives.WriteInt32LittleEndian(header[20..], rgba.Length);
         int stride = width * 4;
-        var dib = new byte[DibHeaderSize + rgba.Length];
-        BinaryPrimitives.WriteInt32LittleEndian(dib, DibHeaderSize);
-        BinaryPrimitives.WriteInt32LittleEndian(dib.AsSpan(4), width);
-        BinaryPrimitives.WriteInt32LittleEndian(dib.AsSpan(8), height);
-        BinaryPrimitives.WriteInt16LittleEndian(dib.AsSpan(12), 1);
-        BinaryPrimitives.WriteInt16LittleEndian(dib.AsSpan(14), 32);
-        BinaryPrimitives.WriteInt32LittleEndian(dib.AsSpan(20), rgba.Length);
         Parallel.For(0, height, y =>
         {
             ReadOnlySpan<byte> source = rgba.AsSpan(y * stride, stride);
-            Span<byte> target = dib.AsSpan(DibHeaderSize + (height - 1 - y) * stride, stride);
+            var target = new Span<byte>((byte*)memory + DibHeaderSize + (height - 1 - y) * stride, stride);
             for (int i = 0; i < stride; i += 4)
             {
                 target[i] = source[i + 2];
                 target[i + 1] = source[i + 1];
                 target[i + 2] = source[i];
+                target[i + 3] = 0;
             }
         });
-        return dib;
     }
 
-    private static void Set(uint format, byte[] data)
+    private static void Set(uint format, byte[] data) => Set(format, data.Length, memory => Marshal.Copy(data, 0, memory, data.Length));
+
+    private static void Set(uint format, int length, Action<nint> fill)
     {
-        nint memory = GlobalAlloc(Moveable, (nuint)data.Length);
+        nint memory = GlobalAlloc(Moveable, (nuint)length);
         if (memory == 0)
             throw new OutOfMemoryException();
 
-        Marshal.Copy(data, 0, GlobalLock(memory), data.Length);
+        fill(GlobalLock(memory));
         GlobalUnlock(memory);
 
         // Windows owns the memory after a successful call.

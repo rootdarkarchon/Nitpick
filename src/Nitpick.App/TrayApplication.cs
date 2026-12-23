@@ -55,6 +55,7 @@ internal sealed class TrayApplication : ApplicationContext
             _clips.ShowUnsaved();
         if (_settings.IsFirstStart && PrintScreenKey.OpensSnippingTool)
             _ui.Post(_ => OfferPrintScreen(), null);
+        WarmUp();
     }
 
     protected override void Dispose(bool disposing)
@@ -77,6 +78,18 @@ internal sealed class TrayApplication : ApplicationContext
     }
 
     #region Commands
+
+    private async void WarmUp()
+    {
+        try
+        {
+            await _captures.WarmUpAsync();
+        }
+        catch (Exception exception)
+        {
+            Log.Write($"Warm-up failed: {exception}");
+        }
+    }
 
     /// <summary>Runs a capture and reports any failure, because nobody else observes it.</summary>
     private async void Capture(CaptureCommand command, TimeSpan delay = default)

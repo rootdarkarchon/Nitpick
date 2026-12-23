@@ -17,6 +17,8 @@ public sealed class CapturedTexture : IDisposable
         _texture = texture;
     }
 
+    internal ID3D11Texture2D Texture => _texture;
+
     /// <summary>When Windows showed the frame, on the clock of <see cref="System.Diagnostics.Stopwatch"/>.</summary>
     public TimeSpan Time => _frame.SystemRelativeTime;
 

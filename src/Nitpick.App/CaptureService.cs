@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using Nitpick.Capture;
 using Nitpick.Editor;
 using Nitpick.Imaging;
@@ -11,11 +12,18 @@ namespace Nitpick.App;
 internal sealed class CaptureService(
     HotkeyWindow clipboardOwner, Notifier notifier, SettingsService service, Action openSettings) : IDisposable
 {
+    private static readonly TimeSpan WarmUpDelay = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan WarmUpRetry = TimeSpan.FromMinutes(1);
+
     private readonly GameLibrary _games = new();
     private GraphicsCaptureDevice _device = new();
     private Task _processing = Task.CompletedTask;
+    private Task _warmUp = Task.CompletedTask;
     private PixelRect? _lastRegion;
     private bool _capturing;
+
+    /// <summary>Whether the capture path has run, so warming it up is pointless or no longer safe.</summary>
+    private bool _isWarm;
 
     /// <summary>The most recent capture of this session.</summary>
     internal EditableCapture? Last { get; private set; }
@@ -29,11 +37,13 @@ internal sealed class CaptureService(
             return;
 
         _capturing = true;
+        _isWarm = true;
         Shot? shot;
         try
         {
             if (delay > TimeSpan.Zero)
                 await Task.Delay(delay);
+            await _warmUp;
             shot = await TakeAsync(command, settings);
         }
         finally
@@ -65,7 +75,7 @@ internal sealed class CaptureService(
     internal async Task EditFrameAsync(LinearImage frame, GameIdentity? game, AppSettings settings)
     {
         Task previous = _processing;
-        _processing = ProcessAsync(previous, new Shot(frame, game, InFullscreenGame: false, DateTime.Now), settings with { OpenEditor = true });
+        _processing = ProcessAsync(previous, new Shot(frame, game, inFullscreenGame: false, DateTime.Now), settings with { OpenEditor = true });
         await _processing;
     }
 
@@ -88,11 +98,34 @@ internal sealed class CaptureService(
 
     private async Task<Shot?> TakeAsync(CaptureCommand command, AppSettings settings)
     {
-        if (await ChooseAreaAsync(command, settings) is not { } chosen)
+        if (await ChooseAreaAsync(command, settings) is not var (chosen, frozen))
             return null;
 
-        MonitorFrame[] frames = chosen.Frames ?? await GrabAsync(chosen.Monitors, settings.IncludeCursor);
-        return new Shot(DesktopCapture.Compose(chosen.Monitors, frames, chosen.Area), chosen.Game, chosen.InFullscreenGame, DateTime.Now);
+        frozen ??= await GrabAsync(chosen.Monitors, settings.IncludeCursor);
+        LinearImage image = await Task.Run(() => ReadArea(chosen, frozen));
+        return new Shot(image, chosen.Game, chosen.InFullscreenGame, DateTime.Now);
+    }
+
+    /// <summary>Brings only the chosen area to memory, and releases the pictures on the GPU.</summary>
+    private static LinearImage ReadArea(ChosenArea chosen, FrozenMonitor[] frozen)
+    {
+        MonitorFrame[] frames;
+        try
+        {
+            frames = [.. frozen.Where(f => !f.Monitor.Bounds.Intersect(chosen.Area).IsEmpty).Select(f => f.Read(chosen.Area))];
+        }
+        finally
+        {
+            Release(frozen);
+        }
+
+        return DesktopCapture.Compose(chosen.Monitors, frames, chosen.Area);
+    }
+
+    private static void Release(FrozenMonitor[]? frozen)
+    {
+        foreach (FrozenMonitor monitor in frozen ?? [])
+            monitor.Dispose();
     }
 
     /// <summary>
@@ -105,9 +138,15 @@ internal sealed class CaptureService(
             return null;
 
         _capturing = true;
+        _isWarm = true;
         try
         {
-            return await ChooseAreaAsync(command, settings);
+            await _warmUp;
+            if (await ChooseAreaAsync(command, settings) is not var (chosen, frozen))
+                return null;
+
+            Release(frozen);
+            return chosen;
         }
         finally
         {
@@ -115,7 +154,8 @@ internal sealed class CaptureService(
         }
     }
 
-    private async Task<ChosenArea?> ChooseAreaAsync(CaptureCommand command, AppSettings settings)
+    /// <summary>Also returns the pictures the user drew the area on, which the caller has to dispose.</summary>
+    private async Task<(ChosenArea Area, FrozenMonitor[]? Frozen)?> ChooseAreaAsync(CaptureCommand command, AppSettings settings)
     {
         List<MonitorInfo> monitors = MonitorEnumerator.GetMonitors();
         ForegroundApp? app = ForegroundApp.Inspect(monitors);
@@ -136,13 +176,25 @@ internal sealed class CaptureService(
 
         await notifier.HideAsync();
         string decision = $"{command} -> {target}, app {app?.Executable ?? "none"}, fullscreen {app?.IsFullscreen}, game {game?.Name ?? "none"}";
-        MonitorFrame[]? frames = null;
+        FrozenMonitor[]? frozen = null;
         if (area is null)
         {
-            frames = await GrabAsync(monitors, settings.IncludeCursor);
-            area = await RegionOverlay.SelectAsync(_device.Device, monitors, frames);
+            var watch = Stopwatch.StartNew();
+            frozen = await GrabAsync(monitors, settings.IncludeCursor);
+            decision += $", frozen after {watch.ElapsedMilliseconds} ms by {string.Join(" and ", frozen.Select(f => f.Api))}";
+            try
+            {
+                area = await RegionOverlay.SelectAsync(_device.Device, frozen);
+            }
+            catch
+            {
+                Release(frozen);
+                throw;
+            }
+
             if (area is null)
             {
+                Release(frozen);
                 Log.Write($"{decision}, canceled");
                 return null;
             }
@@ -158,19 +210,15 @@ internal sealed class CaptureService(
 
         // A region on the desktop next to a running game does not belong to the game.
         bool showsGame = game is not null && app!.Bounds.Contains(Center(area.Value));
-        return new ChosenArea(area.Value, monitors, frames, showsGame ? game : null, showsGame ? app!.ProcessId : null, fullscreenGame);
+        return (new ChosenArea(area.Value, monitors, showsGame ? game : null, showsGame ? app!.ProcessId : null, fullscreenGame), frozen);
     }
 
-    private async Task<MonitorFrame[]> GrabAsync(List<MonitorInfo> monitors, bool includeCursor)
+    private async Task<FrozenMonitor[]> GrabAsync(List<MonitorInfo> monitors, bool includeCursor)
     {
-        MonitorFrame[]? frames = null;
+        FrozenMonitor[] frozen;
         try
         {
-            frames = await Task.Run(() => new DesktopCapture(_device).CaptureMonitors(monitors, includeCursor: includeCursor));
-        }
-        catch (TimeoutException exception)
-        {
-            Log.Write($"Windows.Graphics.Capture failed: {exception.Message}");
+            frozen = await Task.Run(() => ScreenGrabber.Grab(_device, monitors, includeCursor));
         }
         catch (SharpGenException exception) when (_device.Device.DeviceRemovedReason.Failure)
         {
@@ -178,30 +226,36 @@ internal sealed class CaptureService(
             Log.Write($"GPU device was removed: {exception.Message}");
             _device.Dispose();
             _device = new GraphicsCaptureDevice();
-            frames = await Task.Run(() => new DesktopCapture(_device).CaptureMonitors(monitors, includeCursor: includeCursor));
+            frozen = await Task.Run(() => ScreenGrabber.Grab(_device, monitors, includeCursor));
         }
 
-        if (frames is not null && !frames.All(IsBlack))
-            return frames;
+        if (!await Task.Run(() => frozen.All(f => f.IsBlack)))
+            return frozen;
 
-        // Exclusive fullscreen can bypass the first API. The second one sometimes still sees it.
-        Log.Write("The capture is missing or black, trying Desktop Duplication.");
-        MonitorFrame[] second = await Task.Run(() => new DesktopCapture(_device).CaptureMonitors(monitors, useDuplication: true));
-        return second.All(IsBlack)
-            ? throw new InvalidOperationException(Strings.BlackScreen)
-            : second;
-    }
-
-    private static bool IsBlack(MonitorFrame frame)
-    {
-        ReadOnlySpan<Half> pixels = frame.Pixels;
-        for (int i = 0; i < pixels.Length; i += LinearImage.Channels)
+        // Exclusive fullscreen can bypass one API. The other one sometimes still sees it.
+        Log.Write($"The capture by {string.Join(" and ", frozen.Select(f => f.Api))} is black, trying the other way.");
+        FrozenMonitor[]? second = null;
+        try
         {
-            if (pixels[i] > Half.Zero || pixels[i + 1] > Half.Zero || pixels[i + 2] > Half.Zero)
-                return false;
+            second = await Task.Run(() => ScreenGrabber.Grab(_device, monitors, includeCursor, frozen));
+            if (!await Task.Run(() => second.All(f => f.IsBlack)))
+            {
+                FrozenMonitor[] seen = second;
+                second = null;
+                return seen;
+            }
+        }
+        catch (TimeoutException exception)
+        {
+            Log.Write($"The other way failed: {exception.Message}");
+        }
+        finally
+        {
+            Release(frozen);
+            Release(second);
         }
 
-        return true;
+        throw new InvalidOperationException(Strings.BlackScreen);
     }
 
     private static Point Center(PixelRect area) => new(area.X + area.Width / 2, area.Y + area.Height / 2);
@@ -223,21 +277,24 @@ internal sealed class CaptureService(
         await previous.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
 
         var watch = Stopwatch.StartNew();
-        LinearImage image = shot.Image;
+        (int width, int height, float white) = (shot.Image!.Width, shot.Image.Height, shot.Image.SdrWhiteNits);
         ToneCurve curve = shot.Game is null ? settings.DesktopCurve : shot.Game.Curve ?? settings.GameCurve;
-        (HdrContent content, ToneMapSettings tone, byte[] sdr, byte[] png) = await Task.Run(() =>
-        {
-            HdrContent found = HdrContent.Analyze(image);
-            var mapping = new ToneMapSettings(curve, found.Peak);
-            byte[] rendered = SdrRenderer.Render(image, mapping);
-            return (found, mapping, rendered, CaptureFiles.EncodeForClipboard(image.Width, image.Height, rendered));
-        });
+        (HdrContent content, ToneMapSettings tone, byte[] sdr, byte[] png) = await Task.Run(() => Render(shot.Image!, curve));
+
+        // Without HDR content the PNG holds the same picture, and the master image can be freed before the files are
+        // encoded. The HDR file of the "always" setting still needs it.
+        bool wantsPq = settings.SaveAutomatically && CaptureFiles.WantsPq(settings.PqFiles, content.IsHdr);
+        LinearImage? pq = wantsPq ? shot.Image : null;
+        StoredSource source = content.IsHdr
+            ? StoredSource.Full(new EditorSource(shot.Image!, tone))
+            : StoredSource.Png(png, tone, white);
+        shot.Image = null;
 
         // Saving must still happen if another app blocks the clipboard.
         Exception? clipboardProblem = null;
         try
         {
-            await ClipboardImage.SetAsync(clipboardOwner.Handle, image.Width, image.Height, sdr, png, keepInHistory: false);
+            await ClipboardImage.SetAsync(clipboardOwner.Handle, width, height, sdr, png, keepInHistory: false);
         }
         catch (Exception exception)
         {
@@ -246,16 +303,16 @@ internal sealed class CaptureService(
         }
 
         long copied = watch.ElapsedMilliseconds;
-        var editable = new EditableCapture(shot.Game?.Name, shot.Time, settings, new EditorSource(image, tone), service, openSettings);
-        bool hasPq = false;
+        var editable = new EditableCapture(shot.Game?.Name, shot.Time, settings, source, service, openSettings);
         if (settings.SaveAutomatically)
         {
-            hasPq = await Task.Run(() => editable.WriteAsync(image, sdr));
-            await Task.Run(() => CaptureFiles.WriteThumbnailAsync(AppPaths.Thumbnail, image.Width, image.Height, sdr));
+            await Task.Run(() => editable.WriteAsync(width, height, sdr, pq));
+            pq = null;
+            await Task.Run(() => CaptureFiles.WriteThumbnailAsync(AppPaths.Thumbnail, width, height, sdr));
         }
 
         Last = editable;
-        Log.Write($"{image.Width}x{image.Height}, curve {curve}, HDR {content.IsHdr}, peak {content.Peak * image.SdrWhiteNits:0} nits, " +
+        Log.Write($"{width}x{height}, curve {curve}, HDR {content.IsHdr}, peak {content.Peak * white:0} nits, " +
             $"copied after {copied} ms, " + (editable.File is { } file ? $"saved after {watch.ElapsedMilliseconds} ms: {file}" : "not saved"));
 
         if (clipboardProblem is not null)
@@ -266,17 +323,117 @@ internal sealed class CaptureService(
             editable.Open(notifier);
         else if (settings.ShowNotification && clipboardProblem is null)
         {
-            string title = hasPq
-                ? Strings.FormatCapturedHdr(image.Width, image.Height)
-                : Strings.FormatCaptured(image.Width, image.Height);
+            string title = wantsPq
+                ? Strings.FormatCapturedHdr(width, height)
+                : Strings.FormatCaptured(width, height);
             notifier.ShowCapture(title, editable);
         }
+    }
+
+    /// <summary>Tone maps an image and encodes the PNG for the clipboard.</summary>
+    private static (HdrContent Content, ToneMapSettings Tone, byte[] Sdr, byte[] Png) Render(LinearImage image, ToneCurve curve)
+    {
+        HdrContent content = HdrContent.Analyze(image);
+        var tone = new ToneMapSettings(curve, content.Peak);
+        byte[] sdr = SdrRenderer.Render(image, tone);
+        return (content, tone, sdr, CaptureFiles.EncodeForClipboard(image.Width, image.Height, sdr));
+    }
+
+    #endregion
+
+    #region Warm-up
+
+    /// <summary>
+    /// Runs the capture path once without showing anything, some time after the start. The first capture would
+    /// otherwise wait for Direct2D, DirectComposition, and the capture and encoding code to load.
+    /// </summary>
+    internal async Task WarmUpAsync()
+    {
+        await Task.Delay(WarmUpDelay);
+
+        // A running game must not stutter.
+        while (!_isWarm && _games.FindFullscreenGame(service.Current.Games) is not null)
+            await Task.Delay(WarmUpRetry);
+        if (_isWarm)
+            return;
+
+        // A capture that starts now waits for this, because both use the device.
+        _isWarm = true;
+        _warmUp = RunWarmUpAsync();
+        await _warmUp;
+    }
+
+    /// <summary>A failure only costs time later, so it is logged and nothing else.</summary>
+    private async Task RunWarmUpAsync()
+    {
+        try
+        {
+            List<MonitorInfo> monitors = MonitorEnumerator.GetMonitors();
+            _games.Identify(ForegroundApp.Inspect(monitors), service.Current.Games);
+            FrozenMonitor[] frozen = await GrabAsync(monitors, includeCursor: true);
+            try
+            {
+                using (var graphics = new OverlayGraphics(_device.Device))
+                {
+                    // Drawing a selection with its size loads the text rendering, too.
+                    PixelRect bounds = frozen[0].Monitor.Bounds;
+                    var selection = new RegionSelection();
+                    selection.Begin(new Point(bounds.X, bounds.Y));
+                    selection.Move(new Point(bounds.X + 100, bounds.Y + 100));
+                    new OverlayForm(graphics, frozen[0], selection).Dispose();
+                }
+
+                await Task.Run(() => WarmUpProcessing(frozen[0], service.Current.SdrFormat));
+            }
+            finally
+            {
+                Release(frozen);
+            }
+
+            // A capture that waits for this must not wait for the cleanup, and cleans up itself.
+            if (!_capturing)
+            {
+                MemoryCleaner.Clean();
+                _device.FreeReleased();
+            }
+        }
+        catch (Exception exception)
+        {
+            Log.Write($"Warm-up failed: {exception}");
+        }
+    }
+
+    /// <summary>Reads back and encodes a tiny picture. Nothing is written anywhere.</summary>
+    private static async Task WarmUpProcessing(FrozenMonitor frozen, SdrFormat format)
+    {
+        const int size = 64;
+        PixelRect bounds = frozen.Monitor.Bounds;
+        var area = new PixelRect(bounds.X, bounds.Y, size, size);
+        _ = DesktopCapture.Compose([frozen.Monitor], [frozen.Read(area)], area);
+
+        var image = new LinearImage(size, size, 200);
+        image.Pixels.AsSpan().Fill((Half)2);
+        (_, _, byte[] sdr, _) = Render(image, ToneCurve.Balanced);
+        using var stream = new MemoryStream();
+        await CaptureFiles.WriteSdrAsync(stream, size, size, sdr, format);
+        await JpegWriter.WriteAsync(stream, size, size, sdr);
+        PngWriter.WritePq(stream, size, size, PqRenderer.Render(image), CompressionLevel.Optimal);
     }
 
     #endregion
 
     /// <summary>A capture waiting to be processed.</summary>
-    /// <param name="Game">The game it shows, or null.</param>
-    /// <param name="InFullscreenGame">Whether a fullscreen game had the focus, even if the capture shows something else.</param>
-    private sealed record Shot(LinearImage Image, GameIdentity? Game, bool InFullscreenGame, DateTime Time);
+    /// <param name="game">The game it shows, or null.</param>
+    /// <param name="inFullscreenGame">Whether a fullscreen game had the focus, even if the capture shows something else.</param>
+    private sealed class Shot(LinearImage image, GameIdentity? game, bool inFullscreenGame, DateTime time)
+    {
+        /// <summary>Null once processing no longer needs it here, so it can be freed early.</summary>
+        internal LinearImage? Image { get; set; } = image;
+
+        internal GameIdentity? Game { get; } = game;
+
+        internal bool InFullscreenGame { get; } = inFullscreenGame;
+
+        internal DateTime Time { get; } = time;
+    }
 }

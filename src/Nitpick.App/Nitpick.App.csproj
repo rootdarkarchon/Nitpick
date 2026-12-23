@@ -9,6 +9,11 @@
     <ApplicationIcon>Assets\nitpick.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!--
+      Captures are rare but go through millions of pixels, so unoptimized first versions of methods cost more than they
+      save: the first 4K HDR capture took 14 s of CPU time instead of 1 s. Starting takes about 90 ms longer.
+    -->
+    <TieredCompilation>false</TieredCompilation>
   </PropertyGroup>
   <ItemGroup>
     <Using Include="System.IO" />

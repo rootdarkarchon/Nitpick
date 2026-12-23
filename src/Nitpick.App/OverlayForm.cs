@@ -4,7 +4,6 @@ using Nitpick.Capture;
 using Nitpick.Imaging;
 using Vortice.DCommon;
 using Vortice.Direct2D1;
-using Vortice.Direct3D11;
 using Vortice.DirectComposition;
 using Vortice.DirectWrite;
 using Vortice.DXGI;
@@ -42,8 +41,10 @@ internal sealed class OverlayForm : Form
     private readonly IDWriteTextFormat _textFormat;
     private readonly IDWriteFactory _text;
 
-    internal OverlayForm(OverlayGraphics graphics, MonitorInfo monitor, MonitorFrame frame, RegionSelection selection)
+    /// <param name="frozen">The picture to show. It must stay alive as long as the window.</param>
+    internal OverlayForm(OverlayGraphics graphics, FrozenMonitor frozen, RegionSelection selection)
     {
+        MonitorInfo monitor = frozen.Monitor;
         _selection = selection;
         _bounds = monitor.Bounds;
         _text = graphics.Text;
@@ -92,8 +93,7 @@ internal sealed class OverlayForm : Form
                 surface, new BitmapProperties1(target, 96, 96, BitmapOptions.Target | BitmapOptions.CannotDraw));
         }
 
-        using (ID3D11Texture2D texture = Upload(graphics.Device, frame))
-        using (IDXGISurface surface = texture.QueryInterface<IDXGISurface>())
+        using (IDXGISurface surface = frozen.Texture.QueryInterface<IDXGISurface>())
         {
             _frozen = _context.CreateBitmapFromDxgiSurface(surface, new BitmapProperties1(opaque, 96, 96, BitmapOptions.None));
         }
@@ -101,7 +101,7 @@ internal sealed class OverlayForm : Form
         _context.Target = _target;
 
         // White must be as bright as SDR white, which is not 1.0 on an HDR monitor.
-        float white = frame.SdrWhite;
+        float white = frozen.SdrWhite;
         _dim = _context.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 1f), null);
         _light = _context.CreateSolidColorBrush(new Color4(white, white, white, 1f), null);
         _dark = _context.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.75f), null);
@@ -254,17 +254,6 @@ internal sealed class OverlayForm : Form
 
         _context.FillRoundedRectangle(new RoundedRectangle(new RectangleF(x, y, width, height), 4 * _scale, 4 * _scale), _dark);
         _context.DrawTextLayout(new Vector2(x + padding, y + padding / 2), layout, _light);
-    }
-
-    private static unsafe ID3D11Texture2D Upload(ID3D11Device device, MonitorFrame frame)
-    {
-        var description = new Texture2DDescription(
-            Format.R16G16B16A16_Float, (uint)frame.Bounds.Width, (uint)frame.Bounds.Height, 1, 1, BindFlags.ShaderResource);
-        fixed (Half* pixels = frame.Pixels)
-        {
-            var data = new SubresourceData((nint)pixels, (uint)(frame.Bounds.Width * LinearImage.Channels * sizeof(Half)));
-            return device.CreateTexture2D(description, data);
-        }
     }
 
     #endregion

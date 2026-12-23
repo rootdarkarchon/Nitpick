@@ -8,26 +8,28 @@ internal static class CaptureFiles
 {
     private const int ThumbnailWidth = 728;
 
-    /// <summary>Writes the SDR file, and the PQ file if the settings ask for one. Removes a PQ file that is no longer wanted.</summary>
-    /// <param name="sdr">8-bit sRGB RGBA.</param>
-    /// <returns>Whether a PQ file exists now.</returns>
-    internal static async Task<bool> WriteAsync(CaptureFileNames names, LinearImage image, byte[] sdr, AppSettings settings)
-    {
-        await WriteAsync(names.Sdr, stream => WriteSdrAsync(stream, image.Width, image.Height, sdr, settings.SdrFormat));
+    /// <summary>Whether the settings ask for a PQ file of an image with or without HDR content.</summary>
+    internal static bool WantsPq(PqMode mode, bool isHdr) => mode == PqMode.Always || (mode == PqMode.Auto && isHdr);
 
-        PqMode mode = settings.PqFiles;
-        if (mode == PqMode.Never || (mode == PqMode.Auto && !HdrContent.Analyze(image).IsHdr))
+    /// <summary>Writes the SDR and PQ files at the same time. Without a PQ image, a PQ file is removed.</summary>
+    /// <param name="sdr">8-bit sRGB RGBA.</param>
+    /// <param name="pq">The image for the PQ file, or null if there is none.</param>
+    internal static async Task WriteAsync(CaptureFileNames names, int width, int height, byte[] sdr, LinearImage? pq, SdrFormat format)
+    {
+        Task writeSdr = Task.Run(() => WriteAsync(names.Sdr, stream => WriteSdrAsync(stream, width, height, sdr, format)));
+        if (pq is null)
         {
+            await writeSdr;
             File.Delete(names.Pq);
-            return false;
+            return;
         }
 
-        await WriteAsync(names.Pq, stream =>
+        Task writePq = Task.Run(() => WriteAsync(names.Pq, stream =>
         {
-            PngWriter.WritePq(stream, image.Width, image.Height, PqRenderer.Render(image), CompressionLevel.Optimal);
+            PngWriter.WritePq(stream, pq.Width, pq.Height, PqRenderer.Render(pq), CompressionLevel.Optimal);
             return Task.CompletedTask;
-        });
-        return true;
+        }));
+        await Task.WhenAll(writeSdr, writePq);
     }
 
     internal static Task WriteThumbnailAsync(string path, int width, int height, byte[] sdr) =>
@@ -41,7 +43,8 @@ internal static class CaptureFiles
         return stream.ToArray();
     }
 
-    private static Task WriteSdrAsync(Stream stream, int width, int height, byte[] sdr, SdrFormat format)
+    /// <summary>Encodes the SDR file in the chosen format.</summary>
+    internal static Task WriteSdrAsync(Stream stream, int width, int height, byte[] sdr, SdrFormat format)
     {
         switch (format)
         {

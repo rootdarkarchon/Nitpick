@@ -60,7 +60,7 @@ public sealed class FileTests
     {
         var image = new LinearImage(1, 1, 200);
         var settings = new AppSettings { Folder = _folder, PqFiles = PqMode.Never };
-        var capture = new EditableCapture(null, Time, settings, new EditorSource(image, new ToneMapSettings(ToneCurve.Exact)), service: null!, () => { });
+        var capture = new EditableCapture(null, Time, settings, StoredSource.Full(new EditorSource(image, new ToneMapSettings(ToneCurve.Exact))), service: null!, () => { });
         Assert.That(capture.IsSaved, Is.False);
         Assert.That(Directory.GetFiles(_folder), Is.Empty);
 

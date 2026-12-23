@@ -44,11 +44,12 @@ public sealed class GraphicsCaptureMonitorSession : IDisposable
         long deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
         while (true)
         {
-            using Direct3D11CaptureFrame? frame = _pool.TryGetNextFrame();
+            using CapturedTexture? frame = TryTakeFrame();
             if (frame is not null)
             {
-                using ID3D11Texture2D texture = GetTexture(frame);
-                return TextureReader.Read(_device.Device, texture, _monitor, rotationDegrees: 0);
+                using var normalizer = new TextureNormalizer(_device.Device);
+                using FrozenMonitor frozen = normalizer.Convert(frame.Texture, _monitor, rotationDegrees: 0, CaptureApi.GraphicsCapture);
+                return frozen.Read(_monitor.Bounds);
             }
 
             var remaining = (int)Math.Max(deadline - Environment.TickCount64, 0);

@@ -320,6 +320,8 @@ Measured on the same PC with an RTX 4090 and a 120 Hz HDR monitor. The `motion` 
 | How fast is seeking? | 70 ms on average to any frame of a 4K60 clip, 17 ms while scrubbing forward |
 | Do sound and picture stay together? | Yes, no drift over 60 seconds. Sound of a single app works |
 
+At the end of a recording, Nitpick waits until every sound source has delivered up to the last picture: at most 100 ms for a source that is silent, and 300 ms for one that is behind.
+
 Still open:
 
 - Variable refresh rate and exclusive fullscreen. One borderless game, Tarkov, was recorded for a minute without dropped frames or noticeable stutter.

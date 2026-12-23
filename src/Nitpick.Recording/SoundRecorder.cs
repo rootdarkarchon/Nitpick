@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Nitpick.Recording;
 
 /// <summary>Records sound as one continuous 48 kHz stereo float stream.</summary>
@@ -56,7 +58,11 @@ public sealed class SoundRecorder : IDisposable
     /// QPC time. It should lie a few hundred milliseconds in the past: sound that arrives for a part that was already
     /// returned is dropped.
     /// </param>
-    public float[] Read(TimeSpan start, TimeSpan until) => _timeline.Read(start, until);
+    /// <returns>Valid until the next call. Only one thread may read.</returns>
+    public ReadOnlySpan<float> Read(TimeSpan start, TimeSpan until) => _timeline.Read(start, until);
+
+    /// <inheritdoc cref="SoundTimeline.IsComplete"/>
+    internal bool IsComplete(TimeSpan until) => _timeline.IsComplete(until, Stopwatch.GetElapsedTime(0));
 
     public void Dispose()
     {

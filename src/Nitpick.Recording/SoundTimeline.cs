@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace Nitpick.Recording;
 
 /// <summary>
@@ -13,11 +15,28 @@ internal sealed class SoundTimeline
     /// <summary>The same for timestamps the caller had to guess, which include its own delay.</summary>
     private const int EstimateJitterFrames = SoundRecorder.SampleRate / 5;
 
+    /// <summary>
+    /// Sound arrives late, so it is read this long after the pictures of the same moment. The end of a recording never
+    /// waits longer for it.
+    /// </summary>
+    internal static readonly TimeSpan LongestWait = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>
+    /// Longest wait for a track that stopped delivering before the end, as desktop loopback does while nothing plays.
+    /// A packet can only be missing for its own 10 ms and the time until it arrives: measured at most 6 ms for a
+    /// microphone and process loopback, and before the sound is even over for desktop loopback. Only the silent packets
+    /// of a desktop whose sound just ended take up to about 80 ms.
+    /// </summary>
+    internal static readonly TimeSpan QuietWait = TimeSpan.FromMilliseconds(100);
+
     private readonly Lock _lock = new();
     private readonly Track[] _tracks;
 
     private TimeSpan? _start;
     private long _readFrames;
+
+    /// <summary>What <see cref="Read"/> returns, reused because it is called for every video frame.</summary>
+    private float[] _mix = [];
 
     internal SoundTimeline(int trackCount)
     {
@@ -31,14 +50,16 @@ internal sealed class SoundTimeline
     /// <param name="estimated">The time was not measured by the device.</param>
     internal void Add(int track, TimeSpan time, ReadOnlySpan<float> samples, bool estimated = false)
     {
-        float[] copy = samples.ToArray();
-        int frames = copy.Length / SoundRecorder.Channels;
+        int frames = samples.Length / SoundRecorder.Channels;
         lock (_lock)
         {
             long position = Place(_tracks[track], time, frames, estimated);
             if (position + frames <= ReadEnd)
                 return;
 
+            // Pooled, because packets arrive a hundred times a second for as long as a recording lasts.
+            float[] copy = ArrayPool<float>.Shared.Rent(samples.Length);
+            samples.CopyTo(copy);
             _tracks[track].Segments.Add(new Segment(position, frames, copy));
         }
     }
@@ -50,9 +71,39 @@ internal sealed class SoundTimeline
             Place(_tracks[track], time, frames, estimated);
     }
 
+    /// <summary>
+    /// Whether a recording that ends at <paramref name="until"/> can be read up to there: every track has delivered that
+    /// far, or those that have not can no longer be expected to.
+    /// </summary>
+    /// <param name="now">QPC time.</param>
+    internal bool IsComplete(TimeSpan until, TimeSpan now)
+    {
+        TimeSpan waited = now - until;
+        if (waited >= LongestWait)
+            return true;
+
+        long end = ToFrame(until);
+        long quietBefore = ToFrame(until - QuietWait);
+        lock (_lock)
+        {
+            foreach (Track track in _tracks)
+            {
+                if (track.End >= end)
+                    continue;
+
+                // A track that delivered shortly before the end is behind, not quiet.
+                if (waited < QuietWait || track.End >= quietBefore)
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>Mixes and removes everything from the previous read's end up to <paramref name="until"/>.</summary>
     /// <param name="start">Start of the recording. Only the value of the first call counts.</param>
-    internal float[] Read(TimeSpan start, TimeSpan until)
+    /// <returns>Valid until the next call. Only one thread may read.</returns>
+    internal ReadOnlySpan<float> Read(TimeSpan start, TimeSpan until)
     {
         lock (_lock)
         {
@@ -64,11 +115,15 @@ internal sealed class SoundTimeline
             long to = from + frames;
             _readFrames += frames;
 
-            var mix = new float[checked((int)(frames * SoundRecorder.Channels))];
+            int length = checked((int)(frames * SoundRecorder.Channels));
+            if (_mix.Length < length)
+                _mix = new float[length];
+            Span<float> mix = _mix.AsSpan(0, length);
+            mix.Clear();
             foreach (Track track in _tracks)
                 track.MixAndRemove(mix, from, to);
 
-            foreach (ref float sample in mix.AsSpan())
+            foreach (ref float sample in mix)
                 sample = Math.Clamp(sample, -1f, 1f);
 
             return mix;
@@ -117,13 +172,16 @@ internal sealed class SoundTimeline
         public void Truncate(long position)
         {
             while (Segments.Count > 0 && Segments[^1].Start >= position)
+            {
+                ArrayPool<float>.Shared.Return(Segments[^1].Samples);
                 Segments.RemoveAt(Segments.Count - 1);
+            }
 
             if (Segments.Count > 0 && Segments[^1].End > position)
                 Segments[^1] = Segments[^1] with { Frames = (int)(position - Segments[^1].Start) };
         }
 
-        public void MixAndRemove(float[] mix, long from, long to)
+        public void MixAndRemove(Span<float> mix, long from, long to)
         {
             int consumed = 0;
             foreach (Segment segment in Segments)
@@ -137,13 +195,16 @@ internal sealed class SoundTimeline
                 {
                     int count = (int)(last - first) * SoundRecorder.Channels;
                     ReadOnlySpan<float> source = segment.Samples.AsSpan((int)(first - segment.Start) * SoundRecorder.Channels, count);
-                    Span<float> target = mix.AsSpan((int)(first - from) * SoundRecorder.Channels, count);
+                    Span<float> target = mix.Slice((int)(first - from) * SoundRecorder.Channels, count);
                     for (int i = 0; i < count; i++)
                         target[i] += source[i];
                 }
 
                 if (segment.End <= to)
+                {
+                    ArrayPool<float>.Shared.Return(segment.Samples);
                     consumed++;
+                }
             }
 
             Segments.RemoveRange(0, consumed);

@@ -20,8 +20,8 @@ public sealed class ScreenRecorder : IDisposable
     private const int LowestBitRate = 8_000_000;
     private const int SoundBitsPerSecond = 192_000;
 
-    /// <summary>Sound arrives late, so it is written this long after the pictures of the same moment.</summary>
-    private static readonly TimeSpan SoundDelay = TimeSpan.FromMilliseconds(300);
+    /// <summary>How often the end of a recording checks whether its sound has arrived.</summary>
+    private static readonly TimeSpan SoundPoll = TimeSpan.FromMilliseconds(2);
 
     /// <summary>Longest time Windows is given to deliver a frame after showing it.</summary>
     private static readonly TimeSpan FrameDelay = TimeSpan.FromMilliseconds(40);
@@ -128,6 +128,7 @@ public sealed class ScreenRecorder : IDisposable
         CapturedTexture? pending = null;
         TimeSpan start = TakeFirstFrame();
         var pacer = new FramePacer(_video.FramesPerSecond, start);
+        Action<ID3D11Texture2D, uint> draw = Draw;
 
         // At least one frame, because an empty file cannot be completed.
         do
@@ -135,22 +136,28 @@ public sealed class ScreenRecorder : IDisposable
             TimeSpan? used = TakeNextFrame(pacer);
             if (used is null)
                 repeated++;
-            if (!writer.WriteFrame(pacer.Next, Draw))
+            if (!writer.WriteFrame(pacer.Next, draw))
                 dropped++;
             pacer.Advance(used);
             Interlocked.Exchange(ref _framesWritten, pacer.Next);
 
             TimeSpan written = _video.TimeOf(pacer.Next);
-            if (sound is not null && written > SoundDelay)
-                writer.WriteSound(sound.Read(start, start + written - SoundDelay));
+            if (sound is not null && written > SoundTimeline.LongestWait)
+                writer.WriteSound(sound.Read(start, start + written - SoundTimeline.LongestWait));
         }
         while (!_stopping);
 
         pending?.Dispose();
         if (sound is not null)
         {
-            Thread.Sleep(SoundDelay);
-            writer.WriteSound(sound.Read(start, start + _video.TimeOf(pacer.Next)));
+            TimeSpan end = start + _video.TimeOf(pacer.Next);
+            while (!sound.IsComplete(end))
+            {
+                timer.Set(SoundPoll);
+                timer.WaitOne();
+            }
+
+            writer.WriteSound(sound.Read(start, end));
         }
 
         string encoder = writer.EncoderName;

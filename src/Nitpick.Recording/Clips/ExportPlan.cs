@@ -18,6 +18,15 @@ public sealed record ExportPlan(
     int AudioBitsPerSecond,
     long EstimatedBytes)
 {
+    /// <summary>The size that is encoded. Larger than the picture if the encoder needs black bars around it.</summary>
+    public (int Width, int Height) Frame { get; init; } = (Width, Height);
+
+    /// <summary>
+    /// Where the picture lies in the frame: in the middle, but at even positions, because every 2 by 2 pixels share one
+    /// color.
+    /// </summary>
+    internal PixelRect Picture => new(((Frame.Width - Width) / 2) & ~1, ((Frame.Height - Height) / 2) & ~1, Width, Height);
+
     #region Thresholds
 
     // Bit rates come from the bits H.264 needs for each pixel of game footage, about 0.1 at 1080p60 for good quality.
@@ -54,16 +63,18 @@ public sealed record ExportPlan(
 
     #endregion
 
-    /// <param name="canEncodeAv1"><see cref="VideoDevice.CanEncodeAv1"/> of this PC.</param>
-    public static ExportPlan Create(ClipInfo clip, ClipEdit edit, ExportPreset preset, bool canEncodeAv1) =>
-        Create(clip, edit, preset, canEncodeAv1, 1);
+    /// <param name="findAv1Frame"><see cref="VideoDevice.FindAv1Frame(int, int)"/> of this PC.</param>
+    public static ExportPlan Create(
+        ClipInfo clip, ClipEdit edit, ExportPreset preset, Func<int, int, (int Width, int Height)?> findAv1Frame) =>
+        Create(clip, edit, preset, findAv1Frame, 1);
 
-    /// <param name="canEncodeAv1"><see cref="VideoDevice.CanEncodeAv1"/> of this PC.</param>
+    /// <param name="findAv1Frame"><see cref="VideoDevice.FindAv1Frame(int, int)"/> of this PC.</param>
     /// <param name="budgetShare">
     /// Below 1 to aim lower than the size limit, after an export came out too large. The content is then harder to
     /// encode than assumed, so it also needs more bits per pixel before a size is accepted.
     /// </param>
-    internal static ExportPlan Create(ClipInfo clip, ClipEdit edit, ExportPreset preset, bool canEncodeAv1, double budgetShare)
+    internal static ExportPlan Create(
+        ClipInfo clip, ClipEdit edit, ExportPreset preset, Func<int, int, (int Width, int Height)?> findAv1Frame, double budgetShare)
     {
         PixelRect crop = edit.Crop.Intersect(new PixelRect(0, 0, clip.Width, clip.Height));
         if (crop.IsEmpty)
@@ -73,7 +84,9 @@ public sealed record ExportPlan(
         double seconds = Math.Max(1.0 / frameRate, (Clamp(edit.End) - Clamp(edit.Start)).TotalSeconds);
 
         bool wantsHdr = preset.KeepHdr && clip.IsHdr;
-        VideoCodec codec = preset.Codec ?? (canEncodeAv1 ? VideoCodec.Av1 : wantsHdr ? VideoCodec.Hevc : VideoCodec.H264);
+        VideoCodec codec = preset.Codec ?? VideoCodec.Av1;
+        if (codec == VideoCodec.Av1 && findAv1Frame(clip.Width, clip.Height) is null)
+            codec = wantsHdr ? VideoCodec.Hevc : VideoCodec.H264;
         bool hdr = wantsHdr && codec != VideoCodec.H264;
         bool hasSound = clip.HasSound && !edit.Mute;
         int shortSide = Math.Min(crop.Width, crop.Height);
@@ -124,7 +137,11 @@ public sealed record ExportPlan(
 
         ExportPlan Plan(int width, int height, int rate, int video, int audio) => new(
             width, height, rate, codec, hdr, video, audio,
-            (long)((video + (double)audio) * seconds / 8 + ContainerBytes(seconds, rate, audio > 0)));
+            (long)((video + (double)audio) * seconds / 8 + ContainerBytes(seconds, rate, audio > 0)))
+        {
+            // Black bars take next to no bits, so they change nothing else.
+            Frame = codec == VideoCodec.Av1 && findAv1Frame(width, height) is { } frame ? frame : (width, height),
+        };
     }
 
     /// <summary>Size of the parts of an MP4 file that are not picture or sound: a fixed header and an index entry each.</summary>

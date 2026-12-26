@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Nitpick.Imaging;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
@@ -13,8 +14,7 @@ internal sealed class FrameConverter : IDisposable
     private readonly ID3D11Device _device;
     private readonly ID3D11DeviceContext _context;
     private readonly bool _isHdr;
-    private readonly int _width;
-    private readonly int _height;
+    private readonly (int Width, int Height) _frame;
     private readonly ID3D11VertexShader _vertexShader;
     private readonly ID3D11PixelShader _lumaShader;
     private readonly ID3D11PixelShader _chromaShader;
@@ -22,16 +22,23 @@ internal sealed class FrameConverter : IDisposable
 
     /// <param name="scale">Factor from the source's values to scRGB, where 1.0 is 80 nits on HDR and white on SDR.</param>
     internal FrameConverter(ID3D11Device device, int width, int height, bool isHdr, float scale = 1f)
+        : this(device, (width, height), new PixelRect(0, 0, width, height), isHdr, scale)
+    {
+    }
+
+    /// <param name="frame">The size of the output.</param>
+    /// <param name="picture">Where the source goes in it, at an even position. The rest becomes black.</param>
+    /// <param name="scale">Factor from the source's values to scRGB, where 1.0 is 80 nits on HDR and white on SDR.</param>
+    internal FrameConverter(ID3D11Device device, (int Width, int Height) frame, PixelRect picture, bool isHdr, float scale)
     {
         _device = device;
         _context = device.ImmediateContext;
-        _width = width;
-        _height = height;
+        _frame = frame;
         _isHdr = isHdr;
         _vertexShader = device.CreateVertexShader(Compile("VertexMain", "vs_5_0").Span);
         _lumaShader = device.CreatePixelShader(Compile("LumaMain", "ps_5_0").Span);
         _chromaShader = device.CreatePixelShader(Compile("ChromaMain", "ps_5_0").Span);
-        _constants = device.CreateBuffer([new Constants(width, height, isHdr ? 1u : 0u, scale)], BindFlags.ConstantBuffer);
+        _constants = device.CreateBuffer([new Constants(picture.Width, picture.Height, isHdr ? 1u : 0u, scale, picture.X, picture.Y, 0, 0)], BindFlags.ConstantBuffer);
 
         static ReadOnlyMemory<byte> Compile(string entry, string profile) => Shaders.Compile("FrameConverter.hlsl", entry, profile);
     }
@@ -48,8 +55,8 @@ internal sealed class FrameConverter : IDisposable
         _context.VSSetShader(_vertexShader);
         _context.PSSetShaderResource(0, source);
         _context.PSSetConstantBuffer(0, _constants);
-        Draw(luma, _lumaShader, _width, _height);
-        Draw(chroma, _chromaShader, _width / 2, _height / 2);
+        Draw(luma, _lumaShader, _frame.Width, _frame.Height);
+        Draw(chroma, _chromaShader, _frame.Width / 2, _frame.Height / 2);
         _context.OMSetRenderTargets((ID3D11RenderTargetView?)null!);
         _context.PSSetShaderResource(0, null!);
 
@@ -78,5 +85,6 @@ internal sealed class FrameConverter : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private readonly record struct Constants(int Width, int Height, uint IsHdr, float Scale);
+    private readonly record struct Constants(
+        int Width, int Height, uint IsHdr, float Scale, int X, int Y, int Unused0, int Unused1);
 }

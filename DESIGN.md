@@ -241,7 +241,7 @@ A recording is first written as a high-quality master and encoded for sharing on
 - A recording ends by itself after 5 minutes, so none is forgotten. The limit can be changed or turned off.
 - It also ends when the recorded game closes, the monitor changes its resolution, or the drive has less than 1 GB left.
 - **Sound**: the game only, all sounds, or none. The microphone is separate and off by default. Recordings of the desktop use all sounds, because they belong to no single app.
-- **Master**: MP4 with HEVC, 10-bit PQ on an HDR monitor and 8-bit on an SDR monitor. The driver of the graphics card encodes HEVC, but Windows decodes it only with an extension that the Microsoft Store sells and only some PCs come with. Without it, masters use AV1 if the PC can encode and decode it, and otherwise H.264. H.264 cannot store HDR, so the recorder tone maps it with the curve of the game or the desktop. Hardware encoders limit H.264 to 4K at 60 fps. Larger recordings stay HEVC, and the clip editor names the missing extension. 4K at 60 fps uses 80 Mbit/s, about 600 MB per minute. Smaller sizes use proportionally less.
+- **Master**: MP4 with HEVC, 10-bit PQ on an HDR monitor and 8-bit on an SDR monitor. The driver of the graphics card encodes HEVC, but Windows decodes it only with an extension that the Microsoft Store sells and only some PCs come with. Without it, masters use AV1 if the PC can encode it in the size of the recording and decode it, and otherwise H.264. H.264 cannot store HDR, so the recorder tone maps it with the curve of the game or the desktop. Hardware encoders limit H.264 to 4K at 60 fps. Larger recordings stay HEVC, and the clip editor names the missing extension. 4K at 60 fps uses 80 Mbit/s, about 600 MB per minute. Smaller sizes use proportionally less.
 - **Frame timing**: every screen frame carries the time it was shown, and each video frame takes the one that fits its place best. Taking whatever is on screen at fixed moments would repeat and skip frames.
 
 ### Clip editor
@@ -278,6 +278,8 @@ Hindsight is instant replay: it keeps the last moments of a fullscreen game and 
 ### Formats
 
 - Shared clips are MP4 with AV1 if the graphics card can encode it, because it is the sharpest at the same size and can keep HDR. Without it, clips use H.264, or HEVC to keep HDR. A preset can also ask for one codec. The included H.264 preset is for devices that cannot play AV1.
+- **AV1 on AMD**: the Radeon RX 7000 series encodes AV1 only in multiples of 64 by 16 pixels, and 1920 x 1080 with two black rows added. Other sizes get black bars. The encoder accepts every size and then refuses the frames, so Nitpick finds out by encoding a frame in an odd size. If the encoder refuses it, the driver's answer for Direct3D 12 tells which multiples it needs, and a second frame confirms them. Media Foundation has no such question. The check runs once in the background when the clip editor opens or, on PCs that cannot store recordings as HEVC, before a recording starts. A frame can also fail for another reason, such as a full drive. Without a confirmed answer, Nitpick uses multiples of 64 by 16 and checks again at the next of these occasions.
+- **Black bars**: a picture in another size is put in the middle of the next larger size the card encodes, such as 1664 x 1392 for 1656 x 1388. The bars are at most 63 pixels in total across and 15 down. They take next to no space, so clips get the same codec, resolution and frame rate as on other cards. The file says which part to show (`clap`), and Media Foundation and FFmpeg follow it. Chromium, Firefox and VLC 3 show the bars. AV1 itself has no field for cropping, and WebM's `PixelCrop` only helps in Firefox and FFmpeg. The alternatives were H.264, which needs more bits, and stretching the picture to a size close by.
 - Encoding uses the encoders that Windows provides, on the graphics card that captures. The prototype showed that they store HDR correctly, so ffmpeg is not needed.
 - GIF export and a separate microphone track come later.
 
@@ -326,7 +328,7 @@ At the end of a recording, Nitpick waits until every sound source has delivered 
 Still open:
 
 - Variable refresh rate and exclusive fullscreen. One borderless game, Tarkov, was recorded for a minute without dropped frames or noticeable stutter.
-- Graphics cards from other manufacturers.
+- Intel graphics cards, and AMD cards other than the RX 7900 XTX. With that one, exports were tested but not recording games.
 - B-frames. NVIDIA's Windows encoders refuse them. AMD's H.264 encoder writes them, but without the order they are shown in, so H.264 exports do not ask for them.
 - Losing a sound device during a recording.
 - If Nitpick crashes while recording, the unfinished file cannot be played. Fragmented MP4 would fix that, but the Windows writer for it does not accept HEVC.

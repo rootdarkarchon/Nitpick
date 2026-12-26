@@ -47,6 +47,7 @@ internal sealed class ClipSession : IDisposable
     internal ClipSession(ClipVideo video, string file, float sdrWhiteNits, PreviewSize size)
     {
         _video = video;
+        VideoDevice.Prepare();
         ID3D11Device device = VideoDevice.Create();
         try
         {

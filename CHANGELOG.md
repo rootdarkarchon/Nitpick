@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.1
+
+- Fixed: with an AMD graphics card, clips exported in H.264 played their frames in the wrong order.
+
 ## 0.13.0
 
 - The region selection appears about twice as fast after you press the hotkey, and three times as fast for the first screenshot after Nitpick starts.

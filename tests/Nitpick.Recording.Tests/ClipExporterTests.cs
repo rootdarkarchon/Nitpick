@@ -35,6 +35,24 @@ public sealed class ClipExporterTests
         Assert.That(info.FramesPerSecond, Is.EqualTo(60));
     }
 
+    [TestCase(VideoCodec.H264)]
+    [TestCase(VideoCodec.Hevc)]
+    [TestCase(VideoCodec.Av1)]
+    public void ExportAsync_AnyCodec_KeepsFramesInOrder(VideoCodec codec)
+    {
+        Gpu.Require(codec);
+        string file = Export(
+            _numbered, $"order-{codec}.mp4", new ClipEdit(default, TimeOf(Frames), Whole, false, ToneCurve.Balanced),
+            new ExportPreset { Codec = codec });
+
+        // The time of each frame, because players show them by it.
+        using var reader = new ClipReader(Gpu.Device, file, TestClip.White);
+        List<(int Number, int Place)> frames = [];
+        while (TestClip.ReadNumber(reader, out TimeSpan time) is { } number)
+            frames.Add((number, (int)Math.Round(time.TotalSeconds * 60)));
+        Assert.That(frames, Is.EqualTo(Enumerable.Range(0, Frames).Select(i => (i, i))));
+    }
+
     [Test]
     public void ExportAsync_HalfFrameRate_KeepsEverySecondFrame()
     {

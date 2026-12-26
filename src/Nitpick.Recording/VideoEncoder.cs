@@ -185,7 +185,12 @@ internal sealed class VideoEncoder : IDisposable
             encoding.Set(EncoderKeys.RateControlMode, EncoderKeys.PeakConstrainedVbr);
             encoding.Set(EncoderKeys.MaxBitRate, (uint)Math.Min(bits * 3L / 2, uint.MaxValue));
             encoding.Set(EncoderKeys.GopSize, (uint)(_settings.FramesPerSecond * 2));
-            encoding.Set(EncoderKeys.BPictureCount, 2u);
+
+            // AMD's H.264 encoder delivers B-frames without the order they are shown in, so the file would play them
+            // in the order they were encoded.
+            if (_settings.Codec != VideoCodec.H264)
+                encoding.Set(EncoderKeys.BPictureCount, 2u);
+
             // The highest preset in practice: measured at 4K on NVIDIA, 100 takes more than twice as long for no
             // gain in quality.
             encoding.Set(EncoderKeys.QualityVsSpeed, 70u);

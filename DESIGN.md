@@ -327,7 +327,7 @@ Still open:
 
 - Variable refresh rate and exclusive fullscreen. One borderless game, Tarkov, was recorded for a minute without dropped frames or noticeable stutter.
 - Graphics cards from other manufacturers.
-- B-frames. NVIDIA's Windows encoders refuse them.
+- B-frames. NVIDIA's Windows encoders refuse them. AMD's H.264 encoder writes them, but without the order they are shown in, so H.264 exports do not ask for them.
 - Losing a sound device during a recording.
 - If Nitpick crashes while recording, the unfinished file cannot be played. Fragmented MP4 would fix that, but the Windows writer for it does not accept HEVC.
 - Starting takes about 0.3 seconds until the first frame is recorded.

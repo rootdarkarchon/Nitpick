@@ -47,6 +47,11 @@ public sealed class ScreenRecorder : IDisposable
     {
     }
 
+    /// <summary>
+    /// Finds out what this PC can encode. Creating the first recorder may take a noticeable time without it.
+    /// </summary>
+    public static Task PrepareAsync() => Task.Run(MasterFormat.Prepare);
+
     /// <summary>Starts recording into memory. Only one recorder may fill the buffer at a time.</summary>
     public ScreenRecorder(RecordingOptions options, ReplayBuffer buffer)
         : this(options, (device, video, hasSound) => new ReplayWriter(buffer, device, video, hasSound))

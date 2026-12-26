@@ -24,7 +24,7 @@ public sealed class ReplayBufferTests
     public async Task SaveAsync_LongRecording_KeepsItsEnd(VideoCodec codec, bool hdr)
     {
         using var buffer = new ReplayBuffer(TimeSpan.FromSeconds(1));
-        if (codec == VideoCodec.Av1 && !VideoDevice.CanEncodeAv1)
+        if (codec == VideoCodec.Av1 && !VideoDevice.CanEncode(VideoCodec.Av1))
             Assert.Ignore("No AV1 encoder.");
         Record(buffer, 0, 200, hdr, codec: codec);
 

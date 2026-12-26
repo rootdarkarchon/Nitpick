@@ -412,7 +412,7 @@ internal sealed partial class ClipView : UserControl
             CropSize.Text = $"{state.Crop.Width} × {state.Crop.Height}";
             UpdatePosition();
             Length.Text = ClipText.Time(_frames.TimeOf(state.End) - _frames.TimeOf(state.Start));
-            Outcome.Text = ClipText.Describe(ExportPlan.Create(info, state.ToEdit(_frames, _curve), SelectedPreset, VideoDevice.CanEncodeAv1));
+            Outcome.Text = ClipText.Describe(ExportPlan.Create(info, state.ToEdit(_frames, _curve), SelectedPreset, VideoDevice.FindAv1Frame));
             bool cropped = state.Crop.Width != info.Width || state.Crop.Height != info.Height;
             Status.Text = Strings.FormatVideo(info.Width, info.Height, info.FramesPerSecond) + (info.IsHdr ? ", HDR" : "") +
                 (cropped ? $" · {Strings.FormatCroppedTo(state.Crop.Width, state.Crop.Height)}" : "");

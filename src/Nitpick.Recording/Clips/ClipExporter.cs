@@ -52,7 +52,7 @@ public static class ClipExporter
         using ID3D11Device device = VideoDevice.Create();
         cancellation.ThrowIfCancellationRequested();
         using var reader = new ClipReader(device, source, sdrWhiteNits);
-        ExportPlan plan = ExportPlan.Create(reader.Info, edit, preset, VideoDevice.CanEncodeAv1);
+        ExportPlan plan = ExportPlan.Create(reader.Info, edit, preset, VideoDevice.FindAv1Frame);
         TimeSpan start = TimeSpan.FromTicks(Math.Clamp(edit.Start.Ticks, 0, reader.Info.Duration.Ticks));
         TimeSpan end = TimeSpan.FromTicks(Math.Clamp(edit.End.Ticks, start.Ticks, reader.Info.Duration.Ticks));
 
@@ -89,7 +89,7 @@ public static class ClipExporter
 
                 // Aim lower by what this attempt was too large, and a little more.
                 budgetShare *= 0.95 * limit.Value / size;
-                ExportPlan next = ExportPlan.Create(reader.Info, edit, preset, VideoDevice.CanEncodeAv1, budgetShare);
+                ExportPlan next = ExportPlan.Create(reader.Info, edit, preset, VideoDevice.FindAv1Frame, budgetShare);
                 if (attempt == Attempts || next == plan)
                     throw new InvalidOperationException(Strings.FormatClipDoesNotFit(preset.MaxMegabytes));
                 plan = next;
@@ -116,14 +116,17 @@ public static class ClipExporter
         CancellationToken cancellation)
     {
         ClipInfo info = reader.Info;
-        var video = new VideoSettings(plan.Codec, plan.Width, plan.Height, plan.FramesPerSecond, plan.Hdr, plan.VideoBitsPerSecond);
+        var video = new VideoSettings(plan.Codec, plan.Frame.Width, plan.Frame.Height, plan.FramesPerSecond, plan.Hdr, plan.VideoBitsPerSecond)
+        {
+            Picture = plan.Frame == (plan.Width, plan.Height) ? null : plan.Picture,
+        };
         using ClipSoundReader? sound = plan.AudioBitsPerSecond > 0 ? new ClipSoundReader(source) : null;
         cancellation.ThrowIfCancellationRequested();
         using var writer = new ClipWriter(file, device, video, plan.AudioBitsPerSecond, ClipPurpose.Sharing);
 
         // HDR output is PQ, whose 80 nit unit differs from the reader's SDR white.
         using var converter = new FrameConverter(
-            device, plan.Width, plan.Height, plan.Hdr, plan.Hdr && info.IsHdr ? sdrWhiteNits / ColorMath.ScRgbWhiteNits : 1f);
+            device, plan.Frame, plan.Picture, plan.Hdr, plan.Hdr && info.IsHdr ? sdrWhiteNits / ColorMath.ScRgbWhiteNits : 1f);
         using ID3D11Texture2D decoded = CreatePicture(device, info.Width, info.Height);
         using ID3D11ShaderResourceView decodedView = device.CreateShaderResourceView(decoded);
         using var scaler = new AreaScaler(device, SourceRegion(info, edit, plan), plan.Width, plan.Height);

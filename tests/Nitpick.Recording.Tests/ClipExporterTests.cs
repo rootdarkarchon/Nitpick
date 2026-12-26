@@ -35,6 +35,24 @@ public sealed class ClipExporterTests
         Assert.That(info.FramesPerSecond, Is.EqualTo(60));
     }
 
+    [TestCase(VideoCodec.H264)]
+    [TestCase(VideoCodec.Hevc)]
+    [TestCase(VideoCodec.Av1)]
+    public void ExportAsync_AnyCodec_KeepsFramesInOrder(VideoCodec codec)
+    {
+        Gpu.Require(codec);
+        string file = Export(
+            _numbered, $"order-{codec}.mp4", new ClipEdit(default, TimeOf(Frames), Whole, false, ToneCurve.Balanced),
+            new ExportPreset { Codec = codec });
+
+        // The time of each frame, because players show them by it.
+        using var reader = new ClipReader(Gpu.Device, file, TestClip.White);
+        List<(int Number, int Place)> frames = [];
+        while (TestClip.ReadNumber(reader, out TimeSpan time) is { } number)
+            frames.Add((number, (int)Math.Round(time.TotalSeconds * 60)));
+        Assert.That(frames, Is.EqualTo(Enumerable.Range(0, Frames).Select(i => (i, i))));
+    }
+
     [Test]
     public void ExportAsync_HalfFrameRate_KeepsEverySecondFrame()
     {
@@ -64,6 +82,28 @@ public sealed class ClipExporterTests
         float At(int x, int y) => (float)pixels[(y * info.Width + x) * 4];
         Assert.That(new[] { At(10, 20), At(30, 20), At(10, 40), At(30, 40), At(20, 30) }, Is.All.GreaterThan(0.6f));
         Assert.That(new[] { At(9, 20), At(31, 20), At(10, 19), At(10, 41), At(31, 41) }, Is.All.LessThan(0.2f));
+    }
+
+    // Where the picture lies is also in the file, so readers that respect it do not see the bars.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ExportAsync_Av1InAnySize_StoresWhereThePictureIs(bool hdr)
+    {
+        Gpu.Require(VideoCodec.Av1);
+        string source = _clips.Write($"bars-{hdr}.mp4", 2, (_, image) => TestClip.Fill(image, Whole, 1, 1, 1), hdr: hdr);
+        var crop = new PixelRect(20, 20, 198, 134);
+        (int Width, int Height) frame = VideoDevice.FindAv1Frame(crop.Width, crop.Height)!.Value;
+
+        string file = Export(
+            source, $"barred-{hdr}.mp4", new ClipEdit(default, TimeOf(2), crop, false, ToneCurve.Exact),
+            new ExportPreset { Codec = VideoCodec.Av1, KeepHdr = hdr });
+
+        Assert.That(
+            VideoFile.Open(file).Picture,
+            Is.EqualTo(new PixelRect(((frame.Width - 198) / 2) & ~1, ((frame.Height - 134) / 2) & ~1, 198, 134)));
+        (Half[] pixels, ClipInfo info) = ReadFirst(file);
+        Assert.That(info.IsHdr, Is.EqualTo(hdr));
+        Assert.That(pixels.Where((_, i) => i % 4 == 0).Select(v => (float)v), Is.All.EqualTo(1).Within(0.1));
     }
 
     [Test]
@@ -108,6 +148,7 @@ public sealed class ClipExporterTests
     [TestCase(VideoCodec.Av1)]
     public void ExportAsync_KeepHdr_StaysPq(VideoCodec codec)
     {
+        Gpu.Require(codec);
         string source = _clips.Write($"keep-{codec}.mp4", 4, (_, image) => TestClip.Fill(image, Whole, 4, 2, 0.5f), hdr: true);
 
         string file = Export(
@@ -126,6 +167,7 @@ public sealed class ClipExporterTests
     [TestCase(VideoCodec.Av1)]
     public void ExportAsync_NoisyPictureWithSizeLimit_StaysBelowIt(VideoCodec codec)
     {
+        Gpu.Require(codec);
         var random = new Random(1);
         string source = _clips.Write($"noise-{codec}.mp4", 90, (_, image) =>
         {

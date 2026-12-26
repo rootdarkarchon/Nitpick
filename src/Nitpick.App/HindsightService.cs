@@ -176,7 +176,13 @@ internal sealed class HindsightService : IDisposable
         _timer.Enabled = _switch.NeedsGames;
         if (_switch.NeedsGames)
         {
-            _hook ??= new ForegroundHook(Check);
+            if (_hook is null)
+            {
+                // Before a game starts, because recorders are created on this thread.
+                _ = ScreenRecorder.PrepareAsync();
+                _hook = new ForegroundHook(Check);
+            }
+
             Inspect();
         }
         else
@@ -321,6 +327,9 @@ internal sealed class HindsightService : IDisposable
 
             RecordingStatistics statistics = await recorder.Completion;
             Log.Write($"Hindsight paused: {statistics}");
+
+            // For the next game, if the last answer was not certain.
+            _ = ScreenRecorder.PrepareAsync();
         }
         catch (Exception exception)
         {

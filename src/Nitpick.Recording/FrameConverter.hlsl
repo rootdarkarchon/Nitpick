@@ -7,6 +7,9 @@ cbuffer Constants : register(b0)
     int2 Size;
     uint IsHdr;
     float Scale;
+
+    // Where the source starts in the output. Black surrounds it.
+    int2 Offset;
 };
 
 static const float3x3 Bt709ToBt2020 =
@@ -34,6 +37,11 @@ float3 Load(int2 position)
     return IsHdr ? EncodePq(mul(Bt709ToBt2020, color) * 80.0) : EncodeSrgb(color);
 }
 
+bool IsOutside(int2 position)
+{
+    return any(position < 0) || any(position >= Size);
+}
+
 float Luma(float3 color)
 {
     return dot(color, IsHdr ? float3(0.2627, 0.6780, 0.0593) : float3(0.2126, 0.7152, 0.0722));
@@ -47,7 +55,8 @@ float4 VertexMain(uint id : SV_VertexID) : SV_Position
 
 float LumaMain(float4 position : SV_Position) : SV_Target
 {
-    float y = Luma(Load(int2(position.xy)));
+    int2 at = int2(position.xy) - Offset;
+    float y = IsOutside(at) ? 0.0 : Luma(Load(at));
 
     // 10-bit codes sit in the upper bits of 16-bit samples.
     return IsHdr ? round(876.0 * y + 64.0) * 64.0 / 65535.0 : (219.0 * y + 16.0) / 255.0;
@@ -56,8 +65,11 @@ float LumaMain(float4 position : SV_Position) : SV_Target
 float2 ChromaMain(float4 position : SV_Position) : SV_Target
 {
     // Chroma samples sit on the left column of each 2x2 block, so the filter is centered there.
-    int2 corner = int2(position.xy) * 2;
+    int2 corner = int2(position.xy) * 2 - Offset;
     float3 color = 0;
+    if (IsOutside(corner))
+        return IsHdr ? 512.0 * 64.0 / 65535.0 : 128.0 / 255.0;
+
     for (int row = 0; row < 2; row++)
     {
         color += Load(corner + int2(-1, row)) + 2.0 * Load(corner + int2(0, row)) + Load(corner + int2(1, row));

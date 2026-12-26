@@ -15,7 +15,21 @@ internal static class MasterFormat
     /// decodes it only with an extension from the Microsoft Store that many PCs do not have.
     /// </summary>
     internal static VideoCodec Choose(int width, int height, int framesPerSecond) =>
-        Choose(width, height, framesPerSecond, VideoDevice.CanEncode, VideoDevice.CanDecode);
+        Choose(width, height, framesPerSecond, codec => VideoDevice.CanEncode(codec, width, height), VideoDevice.CanDecode);
+
+    /// <summary>
+    /// Finds out what <see cref="Choose(int, int, int)"/> may need and takes a noticeable time. Asks again if the last
+    /// answer was not certain.
+    /// </summary>
+    internal static void Prepare() => Prepare(VideoDevice.CanEncode, VideoDevice.CanDecode, VideoDevice.ConfirmAv1Sizes);
+
+    /// <inheritdoc cref="Prepare()"/>
+    internal static void Prepare(Func<VideoCodec, bool> canEncode, Func<VideoCodec, bool> canDecode, Action confirmAv1Sizes)
+    {
+        // Only recordings that cannot be HEVC use AV1.
+        if (!(canEncode(VideoCodec.Hevc) && canDecode(VideoCodec.Hevc)) && canDecode(VideoCodec.Av1))
+            confirmAv1Sizes();
+    }
 
     /// <inheritdoc cref="Choose(int, int, int)"/>
     internal static VideoCodec Choose(

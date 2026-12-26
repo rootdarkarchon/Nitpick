@@ -6,7 +6,8 @@ public sealed record ExportPreset
     public string Name { get; init; } = "";
 
     /// <summary>
-    /// Null picks the most efficient codec this PC can encode: AV1, or without it HEVC for HDR and H.264 for SDR.
+    /// Null picks the most efficient codec this PC can encode: AV1, or without it HEVC for HDR and H.264 for SDR. These
+    /// also replace a wanted AV1.
     /// </summary>
     public VideoCodec? Codec { get; init; }
 

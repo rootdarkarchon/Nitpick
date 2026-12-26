@@ -24,6 +24,12 @@
   <data name="AtMost" xml:space="preserve">
     <value>최대</value>
   </data>
+  <data name="BlackBars" xml:space="preserve">
+    <value>검은 여백</value>
+  </data>
+  <data name="BlackBarsHint" xml:space="preserve">
+    <value>그래픽 카드가 이 클립을 AV1로 저장할 수 있는 크기는 {width} × {height}입니다. 남는 부분은 검은 여백으로 채워지며, 일부 플레이어에서는 여백이 보입니다. H.264에는 여백이 없습니다.</value>
+  </data>
   <data name="BlockSize" xml:space="preserve">
     <value>블록 크기</value>
   </data>

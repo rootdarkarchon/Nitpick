@@ -30,5 +30,6 @@ internal static class ClipText
 
     internal static string Describe(ExportPlan plan) =>
         Strings.FormatExportResult(
-            plan.Width, plan.Height, plan.FramesPerSecond, Codec(plan.Codec) + (plan.Hdr ? " HDR" : ""), FileSize(plan.EstimatedBytes));
+            plan.Width, plan.Height, plan.FramesPerSecond, Codec(plan.Codec) + (plan.Hdr ? " HDR" : ""), FileSize(plan.EstimatedBytes)) +
+        (plan.HasBars ? $", {Strings.BlackBars}" : "");
 }

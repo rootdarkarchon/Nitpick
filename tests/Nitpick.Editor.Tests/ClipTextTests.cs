@@ -29,4 +29,12 @@ public sealed class ClipTextTests
 
         Assert.That(ClipText.Describe(plan), Is.EqualTo("2560 × 1440, 30 fps, HEVC HDR, about 18.9 MB"));
     }
+
+    [Test]
+    public void Describe_FrameLargerThanThePicture_MentionsTheBars()
+    {
+        var plan = new ExportPlan(1656, 1388, 60, VideoCodec.Av1, Hdr: false, 8_000_000, 128_000, 18_900_000) { Frame = (1664, 1392) };
+
+        Assert.That(ClipText.Describe(plan), Is.EqualTo("1656 × 1388, 60 fps, AV1, about 18.9 MB, black bars"));
+    }
 }

@@ -68,8 +68,11 @@ internal sealed class RecordingService(CaptureService captures, ClipLibrary libr
 
     private async Task<Job?> PrepareAsync(CaptureCommand command, AppSettings settings)
     {
+        // Usually done before the user has chosen.
+        Task prepared = ScreenRecorder.PrepareAsync();
         if (await captures.ChooseRecordingAreaAsync(command, settings) is not { } chosen)
             return null;
+        await prepared;
 
         MonitorInfo monitor = RecordingArea.ChooseMonitor(chosen.Monitors, chosen.Area);
         PixelRect area = RecordingArea.Fit(chosen.Area, monitor.Bounds);

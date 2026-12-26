@@ -15,7 +15,21 @@ internal static class MasterFormat
     /// decodes it only with an extension from the Microsoft Store that many PCs do not have.
     /// </summary>
     internal static VideoCodec Choose(int width, int height, int framesPerSecond) =>
-        Choose(width, height, framesPerSecond, VideoDevice.CanEncode, VideoDevice.CanDecode);
+        Choose(width, height, framesPerSecond, codec => VideoDevice.CanEncode(codec, width, height), VideoDevice.CanDecode);
+
+    /// <summary>
+    /// Finds out what <see cref="Choose(int, int, int)"/> may need and takes a noticeable time. Asks again if the last
+    /// answer was not certain.
+    /// </summary>
+    internal static void Prepare() => Prepare(VideoDevice.CanEncode, VideoDevice.CanDecode, VideoDevice.ConfirmAv1Sizes);
+
+    /// <inheritdoc cref="Prepare()"/>
+    internal static void Prepare(Func<VideoCodec, bool> canEncode, Func<VideoCodec, bool> canDecode, Action confirmAv1Sizes)
+    {
+        // Only recordings that cannot be HEVC use AV1.
+        if (!(canEncode(VideoCodec.Hevc) && canDecode(VideoCodec.Hevc)) && canDecode(VideoCodec.Av1))
+            confirmAv1Sizes();
+    }
 
     /// <inheritdoc cref="Choose(int, int, int)"/>
     internal static VideoCodec Choose(
@@ -29,7 +43,8 @@ internal static class MasterFormat
         // An HEVC file that needs the extension is still better than no recording.
         return FitsH264(width, height, framesPerSecond) && IsUsable(VideoCodec.H264) ? VideoCodec.H264 : VideoCodec.Hevc;
 
-        bool IsUsable(VideoCodec codec) => canEncode(codec) && canDecode(codec);
+        // Asking the encoder can take a noticeable time, so a format that cannot be opened again is ruled out first.
+        bool IsUsable(VideoCodec codec) => canDecode(codec) && canEncode(codec);
     }
 
     private static bool FitsH264(int width, int height, int framesPerSecond)

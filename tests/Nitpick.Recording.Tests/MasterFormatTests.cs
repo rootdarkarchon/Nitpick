@@ -30,6 +30,42 @@ public sealed class MasterFormatTests
     public void Choose_OnlyH264CanBeOpened_KeepsItsLimits(int width, int height, int framesPerSecond, VideoCodec expected) => Assert.That(
         MasterFormat.Choose(width, height, framesPerSecond, _ => true, codec => codec == VideoCodec.H264), Is.EqualTo(expected));
 
+    [Test]
+    public void Choose_FormatThatCannotBeOpened_DoesNotAskTheEncoder()
+    {
+        List<VideoCodec> asked = [];
+
+        MasterFormat.Choose(
+            1656, 1388, 60,
+            codec =>
+            {
+                asked.Add(codec);
+                return true;
+            },
+            codec => codec == VideoCodec.H264);
+
+        Assert.That(asked, Is.EqualTo(new[] { VideoCodec.H264 }));
+    }
+
+    [TestCase(true, true, true, false)]
+    [TestCase(true, false, true, true)]
+    [TestCase(false, true, true, true)]
+    [TestCase(false, false, false, false)]
+    public void Prepare_OnlyWithoutHevc_ConfirmsAv1Sizes(bool encodesHevc, bool decodesHevc, bool decodesAv1, bool expected)
+    {
+        int asked = 0;
+
+        for (int recording = 1; recording <= 2; recording++)
+        {
+            MasterFormat.Prepare(
+                codec => codec != VideoCodec.Hevc || encodesHevc,
+                codec => codec == VideoCodec.Hevc ? decodesHevc : decodesAv1,
+                () => asked++);
+
+            Assert.That(asked, Is.EqualTo(expected ? recording : 0));
+        }
+    }
+
     private static VideoCodec Choose(VideoCodec[] encoders, VideoCodec[] decoders) =>
         MasterFormat.Choose(1920, 1080, 60, encoders.Contains, decoders.Contains);
 }

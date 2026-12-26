@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.1
+
+- Fixed: with an AMD Radeon RX 7000 graphics card, most regions and ultrawide screens could not be exported, because the card encodes AV1 only in some sizes. Nitpick now adds narrow black bars to the others. Some players hide the bars.
+- Fixed: with an AMD graphics card, clips exported in H.264 played their frames in the wrong order.
+
 ## 0.13.0
 
 - The region selection appears about twice as fast after you press the hotkey, and three times as fast for the first screenshot after Nitpick starts.

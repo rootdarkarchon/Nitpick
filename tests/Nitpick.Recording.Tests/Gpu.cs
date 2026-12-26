@@ -23,6 +23,14 @@ internal static class Gpu
         }
     }
 
+    /// <summary>Ignores the calling test on a PC whose graphics card does not encode a format.</summary>
+    internal static void Require(VideoCodec codec)
+    {
+        _ = Device;
+        if (!VideoDevice.CanEncode(codec))
+            Assert.Ignore($"The graphics card does not encode {codec}.");
+    }
+
     internal static ID3D11Texture2D CreatePicture(int width, int height) => Device.CreateTexture2D(new Texture2DDescription(
         Format.R16G16B16A16_Float, (uint)width, (uint)height, mipLevels: 1, bindFlags: BindFlags.ShaderResource | BindFlags.RenderTarget));
 

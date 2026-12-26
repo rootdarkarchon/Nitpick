@@ -305,7 +305,7 @@ internal static class Program
 
         var edit = new ClipEdit(
             start ?? TimeSpan.Zero, end ?? info.Duration, crop ?? new PixelRect(0, 0, info.Width, info.Height), mute, ToneCurve.Balanced);
-        Console.WriteLine($"{info}\n{preset.Name}\n{ExportPlan.Create(info, edit, preset, VideoDevice.CanEncodeAv1)}");
+        Console.WriteLine($"{info}\n{preset.Name}\n{ExportPlan.Create(info, edit, preset, VideoDevice.FindAv1Frame)}");
         var watch = Stopwatch.StartNew();
         long size = ClipExporter.ExportAsync(source, target, white, edit, preset, null, CancellationToken.None).GetAwaiter().GetResult();
         Console.WriteLine($"{size:N0} bytes after {watch.Elapsed.TotalSeconds:0.00} s");

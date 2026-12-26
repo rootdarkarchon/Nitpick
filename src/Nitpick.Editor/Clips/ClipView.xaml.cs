@@ -267,6 +267,7 @@ internal sealed partial class ClipView : UserControl
 
     private async Task OpenAsync()
     {
+        _ = RunAsync(FindBarsAsync);
         _video = new ClipVideo(_host.File, _host.SdrWhiteNits, SelectedPreviewSize, Dispatcher);
         _video.Shown += OnShown;
         _video.Ended += OnEnded;
@@ -305,6 +306,13 @@ internal sealed partial class ClipView : UserControl
         _video.Show(_frame);
         FindPeak();
         LoadPictures();
+    }
+
+    /// <summary>Whether an export gets black bars takes a noticeable time to find out, so the window shows it later.</summary>
+    private async Task FindBarsAsync()
+    {
+        await VideoDevice.PrepareAsync();
+        UpdateControls();
     }
 
     /// <summary>Stops the background threads. The edit, the position, and finished previews stay.</summary>
@@ -412,7 +420,9 @@ internal sealed partial class ClipView : UserControl
             CropSize.Text = $"{state.Crop.Width} × {state.Crop.Height}";
             UpdatePosition();
             Length.Text = ClipText.Time(_frames.TimeOf(state.End) - _frames.TimeOf(state.Start));
-            Outcome.Text = ClipText.Describe(ExportPlan.Create(info, state.ToEdit(_frames, _curve), SelectedPreset, VideoDevice.CanEncodeAv1));
+            ExportPlan plan = ExportPlan.Create(info, state.ToEdit(_frames, _curve), SelectedPreset, VideoDevice.FindKnownAv1Frame);
+            Outcome.Text = ClipText.Describe(plan);
+            Outcome.ToolTip = plan.HasBars ? Strings.FormatBlackBarsHint(plan.Frame.Width, plan.Frame.Height) : null;
             bool cropped = state.Crop.Width != info.Width || state.Crop.Height != info.Height;
             Status.Text = Strings.FormatVideo(info.Width, info.Height, info.FramesPerSecond) + (info.IsHdr ? ", HDR" : "") +
                 (cropped ? $" · {Strings.FormatCroppedTo(state.Crop.Width, state.Crop.Height)}" : "");

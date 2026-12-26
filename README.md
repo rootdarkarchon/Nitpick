@@ -32,6 +32,7 @@ Press one key to start recording and again to stop. A clip can show a region or 
 - Trim, crop, and mute the clip, then save it or copy it as a file.
 - Presets keep a file below a size limit, such as 20 MB, 50 MB, or 1 GB for Discord. You can add your own.
 - Clips use AV1 if your graphics card can encode it, and H.264 otherwise. A clip can also stay in HDR.
+- AMD Radeon RX 7000 graphics cards encode AV1 only in some sizes. Clips in other sizes get narrow black bars, which some players show. The H.264 preset has no bars.
 - The editor has a tab for each recording. It opens after a recording, or once the game has closed. New recordings become new tabs.
 - The original is kept until you close its tab. If you close the whole window, recordings that you have not exported come back the next time. **Open clip editor** in the menu of the tray icon also shows them.
 - A recording stops by itself after 5 minutes. You can change the limit or turn it off.

@@ -24,6 +24,12 @@
   <data name="AtMost" xml:space="preserve">
     <value>Höchstens</value>
   </data>
+  <data name="BlackBars" xml:space="preserve">
+    <value>schwarze Balken</value>
+  </data>
+  <data name="BlackBarsHint" xml:space="preserve">
+    <value>Deine Grafikkarte kann diesen Clip in AV1 nur mit {width} × {height} speichern. Schwarze Balken füllen den Rest. Manche Player zeigen sie. H.264 hat keine Balken.</value>
+  </data>
   <data name="BlockSize" xml:space="preserve">
     <value>Blockgröße</value>
   </data>

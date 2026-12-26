@@ -24,6 +24,12 @@
   <data name="AtMost" xml:space="preserve">
     <value>At most</value>
   </data>
+  <data name="BlackBars" xml:space="preserve">
+    <value>black bars</value>
+  </data>
+  <data name="BlackBarsHint" xml:space="preserve">
+    <value>Your graphics card can store this clip as AV1 only at {width} × {height}. Black bars fill the rest. Some players show them. H.264 has no bars.</value>
+  </data>
   <data name="BlockSize" xml:space="preserve">
     <value>Block size</value>
   </data>

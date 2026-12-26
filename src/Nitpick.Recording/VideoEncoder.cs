@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Nitpick.Imaging;
 using SharpGen.Runtime;
 using Vortice.Direct3D11;
 using Vortice.MediaFoundation;
@@ -140,6 +141,8 @@ internal sealed class VideoEncoder : IDisposable
             type.Set(MediaTypeAttributeKeys.Mpeg2Profile, settings.IsHdr ? EncoderKeys.Av1Main10Bit : EncoderKeys.Av1Main8Bit);
         else if (settings.Codec == VideoCodec.H264)
             type.Set(MediaTypeAttributeKeys.Mpeg2Profile, EncoderKeys.H264HighProfile);
+        if (settings.Picture is { } picture && settings.Codec == VideoCodec.Av1)
+            type.SetBlob(MediaTypeAttributeKeys.MinimumDisplayAperture, ToVideoArea(picture));
         return type;
     }
 
@@ -151,6 +154,17 @@ internal sealed class VideoEncoder : IDisposable
         VideoCodec.Av1 => EncoderKeys.Av1,
         _ => throw new ArgumentOutOfRangeException(nameof(codec), codec, null),
     };
+
+    /// <summary>An <c>MFVideoArea</c>: two 16.16 fixed-point offsets and the size.</summary>
+    private static byte[] ToVideoArea(PixelRect area)
+    {
+        var bytes = new byte[16];
+        BitConverter.TryWriteBytes(bytes.AsSpan(2), (short)area.X);
+        BitConverter.TryWriteBytes(bytes.AsSpan(6), (short)area.Y);
+        BitConverter.TryWriteBytes(bytes.AsSpan(8), area.Width);
+        BitConverter.TryWriteBytes(bytes.AsSpan(12), area.Height);
+        return bytes;
+    }
 
     private static IMFMediaType CreateType(VideoSettings settings, Guid format)
     {
@@ -185,7 +199,12 @@ internal sealed class VideoEncoder : IDisposable
             encoding.Set(EncoderKeys.RateControlMode, EncoderKeys.PeakConstrainedVbr);
             encoding.Set(EncoderKeys.MaxBitRate, (uint)Math.Min(bits * 3L / 2, uint.MaxValue));
             encoding.Set(EncoderKeys.GopSize, (uint)(_settings.FramesPerSecond * 2));
-            encoding.Set(EncoderKeys.BPictureCount, 2u);
+
+            // AMD's H.264 encoder delivers B-frames without the order they are shown in, so the file would play them
+            // in the order they were encoded.
+            if (_settings.Codec != VideoCodec.H264)
+                encoding.Set(EncoderKeys.BPictureCount, 2u);
+
             // The highest preset in practice: measured at 4K on NVIDIA, 100 takes more than twice as long for no
             // gain in quality.
             encoding.Set(EncoderKeys.QualityVsSpeed, 70u);
